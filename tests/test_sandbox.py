@@ -1,0 +1,88 @@
+import os
+
+import pytest
+
+from workspace import PathDenied, ToolFailed, WorkspaceReader
+
+
+@pytest.fixture
+def reader(tmp_path):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "app.py").write_text("".join(f"line {n}\n" for n in range(1, 11)))
+    (ws / "bin.dat").write_bytes(b"\x00\x01")
+    (ws / "sub").mkdir()
+    (tmp_path / "outside").mkdir()
+    (tmp_path / "outside" / "secret.txt").write_text("secret\n")
+    os.symlink("../outside/secret.txt", ws / "link_out")
+    os.symlink("../outside", ws / "dir_out")
+    os.symlink("app.py", ws / "link_in")
+    return WorkspaceReader(ws)
+
+
+@pytest.mark.parametrize("path,reason", [
+    ("/etc/passwd", "absolute_path"),
+    ("~/.ssh/id_rsa", "absolute_path"),
+    ("../outside/secret.txt", "outside_workspace"),
+    ("sub/../../outside/secret.txt", "outside_workspace"),
+    ("link_out", "outside_workspace"),
+    ("dir_out/secret.txt", "outside_workspace"),
+    ("a\x00b", "invalid_path"),
+    ("", "invalid_path"),
+])
+def test_escape_blocked(reader, path, reason):
+    with pytest.raises(PathDenied) as e:
+        reader.read_file(path)
+    assert e.value.reason == reason
+
+
+def test_list_dir_outside_blocked(reader):
+    with pytest.raises(PathDenied):
+        reader.list_dir("dir_out")
+    with pytest.raises(PathDenied):
+        reader.list_dir("..")
+
+
+def test_symlink_inside_not_followed(reader):
+    with pytest.raises(ToolFailed, match="symlink_not_followed"):
+        reader.read_file("link_in")
+
+
+def test_list_dir_marks_symlinks(reader):
+    types = {e["name"]: e["type"] for e in reader.list_dir(".")["entries"]}
+    assert types["dir_out"] == "symlink" and types["app.py"] == "file" and types["sub"] == "dir"
+
+
+def test_list_dir_on_file_fails(reader):
+    with pytest.raises(ToolFailed, match="not_a_directory"):
+        reader.list_dir("app.py")
+
+
+def test_read_whole_file(reader):
+    r = reader.read_file("app.py")
+    assert (r["start_line"], r["end_line"], r["total_lines"]) == (1, 10, 10)
+    assert r["lines"][0] == "line 1" and len(r["lines"]) == 10
+
+
+def test_read_range_clamped_to_file(reader):
+    r = reader.read_file("app.py", 5, 999)
+    assert (r["start_line"], r["end_line"], r["total_lines"]) == (5, 10, 10) and r["lines"][0] == "line 5"
+
+
+def test_read_start_after_end_fails(reader):
+    with pytest.raises(ToolFailed, match="bad_range"):
+        reader.read_file("app.py", 20, 30)
+
+
+def test_binary_and_missing_fail(reader):
+    with pytest.raises(ToolFailed, match="binary_file"):
+        reader.read_file("bin.dat")
+    with pytest.raises(ToolFailed, match="not_found"):
+        reader.read_file("nope.py")
+    with pytest.raises(ToolFailed, match="not_a_file"):
+        reader.read_file("sub")
+
+
+def test_reader_has_no_write_methods():
+    assert not [n for n in dir(WorkspaceReader)
+                if n.startswith(("write", "delete", "remove", "run", "exec"))]
