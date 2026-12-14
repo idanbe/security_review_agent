@@ -1,0 +1,135 @@
+"""
+LLM Provider adapter (§8 External systems, Decision 8)
+
+The loop knows exactly one method:
+
+    complete(messages, tools) -> LLMReply
+
+To plug in another provider (Ollama, Anthropic, a local server), write a class with that
+method that returns an LLMReply and raises LLMError(status) on failure. The loop does not change.
+
+The API key lives only here: read from OPENROUTER_API_KEY, never logged, never in State.
+
+Run: uv run --env-file .env llm_provider.py
+"""
+
+import json
+import os
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+from typing import Any, Protocol
+
+from config import LLM_TIMEOUT_S, MAX_TOKENS_PER_CALL, MODEL
+
+OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+
+
+@dataclass
+class LLMReply:
+    tool_name: str | None
+    args_raw: str | None
+    tool_call_id: str | None
+    content: str
+    input_tokens: int
+    output_tokens: int
+    extra_tool_calls: int = 0
+
+
+class LLMError(Exception):
+    """status None = timeout or network error."""
+
+    def __init__(self, status: int | None, message: str):
+        super().__init__(f"{status}: {message}")
+        self.status = status
+        self.message = message
+
+    @property
+    def temporary(self) -> bool:
+        """Decision 8: 429, 5xx or timeout = temporary; 400, 401, 404 = permanent."""
+        return self.status is None or self.status == 429 or self.status >= 500
+
+
+class LLMProvider(Protocol):
+    def complete(self, messages: list[dict], tools: list[dict]) -> LLMReply: ...
+
+
+class OpenRouterProvider:
+    def __init__(self, model: str = MODEL, max_tokens: int = MAX_TOKENS_PER_CALL,
+                 timeout_s: int = LLM_TIMEOUT_S):
+        self.model = model
+        self.max_tokens = max_tokens
+        self.timeout_s = timeout_s
+        self._api_key = os.environ.get("OPENROUTER_API_KEY", "")
+
+    def complete(self, messages: list[dict], tools: list[dict]) -> LLMReply:
+        if not self._api_key:
+            raise LLMError(401, "OPENROUTER_API_KEY not set")
+        body = {"model": self.model, "messages": messages, "tools": tools,
+                "tool_choice": "auto", "max_tokens": self.max_tokens}
+        request = urllib.request.Request(
+            OPENROUTER_URL, data=json.dumps(body).encode(), method="POST",
+            headers={"Authorization": f"Bearer {self._api_key}",
+                     "Content-Type": "application/json",
+                     "X-Title": "security-review-agent"})
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout_s) as response:
+                data = json.loads(response.read())
+        except urllib.error.HTTPError as e:
+            raise LLMError(e.code, f"HTTP {e.code}") from None
+        except (urllib.error.URLError, TimeoutError) as e:
+            raise LLMError(None, f"network or timeout: {type(e).__name__}") from None
+        except json.JSONDecodeError:
+            raise LLMError(502, "response is not JSON") from None
+        return _parse(data)
+
+
+def _parse(data: dict[str, Any]) -> LLMReply:
+    if "error" in data:
+        error = data["error"] or {}
+        code = error.get("code") if isinstance(error.get("code"), int) else 502
+        raise LLMError(code, str(error.get("message", "provider error"))[:200])
+    try:
+        message = data["choices"][0]["message"]
+    except (KeyError, IndexError, TypeError):
+        raise LLMError(502, "response has no choices") from None
+    usage = data.get("usage") or {}
+    calls = message.get("tool_calls") or []
+    first = calls[0] if calls else {}
+    function = first.get("function") or {}
+    return LLMReply(
+        tool_name=function.get("name"),
+        args_raw=function.get("arguments"),
+        tool_call_id=first.get("id"),
+        content=message.get("content") or "",
+        input_tokens=usage.get("prompt_tokens") or 0,
+        output_tokens=usage.get("completion_tokens") or 0,
+        extra_tool_calls=max(0, len(calls) - 1),
+    )
+
+
+class ScriptedProvider:
+    """Replays a fixed list of replies. For tests, and as the smallest provider example."""
+
+    def __init__(self, replies: list[LLMReply | LLMError]):
+        self.replies = list(replies)
+        self.calls: list[list[dict]] = []
+
+    def complete(self, messages: list[dict], tools: list[dict]) -> LLMReply:
+        self.calls.append(json.loads(json.dumps(messages)))
+        if not self.replies:
+            raise LLMError(400, "script exhausted")
+        reply = self.replies.pop(0)
+        if isinstance(reply, LLMError):
+            raise reply
+        return reply
+
+
+if __name__ == "__main__":
+    from tool_registry import openai_tools
+
+    provider = OpenRouterProvider()
+    try:
+        print(provider.complete([{"role": "user", "content": "List the root directory."}], openai_tools()))
+    except LLMError as e:
+        print("LLMError:", e, "temporary:", e.temporary)
