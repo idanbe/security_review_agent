@@ -19,6 +19,9 @@ MAX_LLM_RETRIES = 4
 MAX_LLM_INVALID_OUTPUTS = 3
 MAX_TOKENS_PER_CALL = 2048
 LLM_TIMEOUT_S = 90
+MAX_OBSERVATIONS = 5     # Rule 5
+CONFIDENCE_LEVELS = ("high", "medium", "low")  # Rule 6
+MAX_LINES_PER_READ = 400  # keeps one big file (lockfile, minified JS) from filling the model's context
 SYSTEM_PROMPT_VERSION = "v1"  # prompts/system_prompt_v1.md
 
 
@@ -72,6 +75,6 @@ def check_start(config: RunConfig) -> list[str]:
 
 
 if __name__ == "__main__":
-    cfg = build_run_config(".", "./out", 1.0)
-    print(cfg)
-    print("check_start:", check_start(cfg))
+    demo_config = build_run_config(".", "../out", 1.0)
+    print(demo_config)
+    print("check_start:", check_start(demo_config))

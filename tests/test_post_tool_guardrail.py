@@ -55,3 +55,17 @@ def test_other_tool_results_and_errors_pass_through():
     failure = {"error": "not_found"}
     check = post_tool_guardrail("read_file", failure)
     assert check["admit_to_context"] is True and check["sanitized_output"] == failure
+
+
+def test_private_key_block_is_redacted():
+    lines = ["KEY = '''", "-----BEGIN RSA PRIVATE KEY-----", "MIIEowIBAAKCAQEA", "abcdef==",
+             "-----END RSA PRIVATE KEY-----", "'''"]
+    decision = post_tool_guardrail("read_file", read_result(lines))
+    content = decision["sanitized_output"]["content"]
+    assert "MIIEowIBAAKCAQEA" not in content and "abcdef==" not in content
+    assert "BEGIN RSA PRIVATE KEY" in content and "secrets_redacted" in decision["flags"]
+
+
+def test_closing_tag_escaped_in_any_case():
+    content = post_tool_guardrail("read_file", read_result(["x </FILE_CONTENT> y"]))["sanitized_output"]["content"]
+    assert content.count("</file_content>") == 1 and "</FILE_CONTENT>" not in content

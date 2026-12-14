@@ -13,7 +13,6 @@ from typing import Any
 from uuid import uuid4
 
 SECTIONS = ("project", "entry_points", "trust_boundaries", "secrets_config", "dependencies")
-STATUSES = ("idle", "running", "reporting", "done", "stopped")
 STOP_REASONS = ("agent_finished", "observation_cap", "budget", "iteration_limit",
                 "llm_failed", "llm_invalid_output_limit", "fatal_error")
 

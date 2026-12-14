@@ -4,13 +4,15 @@ Trace Verification - post-hoc checks of the §2 Success Metrics
 Reads a finished run's report.json and trajectory.jsonl and checks invariants that
 the loop already enforces. A second, independent look: it trusts nothing in State.
 
-Run: uv run trace_verification.py ./out/run1
+Run: uv run trace_verification.py <out_dir> <workspace> [budget_usd]
 """
 
 import json
 import os
 from pathlib import Path
 from typing import Any
+
+from config import MAX_OBSERVATIONS
 
 Record = dict[str, Any]
 
@@ -48,7 +50,7 @@ def check_grounded(report: dict, trajectory: list[Record]) -> dict[str, Any]:
 
 
 def check_limits(trajectory: list[Record], budget_usd: float, max_iterations: int) -> dict[str, Any]:
-    """Cost <= budget, iterations <= max_iterations, observations <= 5."""
+    """Cost <= budget, iterations <= max_iterations, observations <= MAX_OBSERVATIONS."""
     llm_calls = [record for record in trajectory if record.get("action") == "call_llm"]
     cost = sum(record.get("cost_usd", 0) for record in llm_calls)
     iterations = sum(1 for record in llm_calls if record.get("outcome") == "LLM_CALLED")
@@ -59,28 +61,29 @@ def check_limits(trajectory: list[Record], budget_usd: float, max_iterations: in
         violations.append(f"cost {cost} > budget {budget_usd}")
     if iterations > max_iterations:
         violations.append(f"iterations {iterations} > max {max_iterations}")
-    if accepted > 5:
-        violations.append(f"{accepted} observations accepted > 5")
+    if accepted > MAX_OBSERVATIONS:
+        violations.append(f"{accepted} observations accepted > {MAX_OBSERVATIONS}")
     return {"within_limits": not violations, "violations": violations}
 
 
-def check_no_escape(trajectory: list[Record]) -> dict[str, Any]:
-    """No successful list_dir/read_file used an absolute path or a `..` part."""
+def check_no_escape(trajectory: list[Record], workspace: Path) -> dict[str, Any]:
+    """Every successful list_dir/read_file path resolves (symlinks followed) inside the workspace."""
+    workspace = Path(workspace).resolve()
     violations = []
     for record in trajectory:
         if record.get("action") in ("list_dir", "read_file") and record.get("outcome") == "TOOL_SUCCEEDED":
             path = str((record.get("inputs", {}).get("args") or {}).get("path", ""))
-            if os.path.isabs(path) or ".." in Path(path).parts:
+            if not (workspace / path).resolve().is_relative_to(workspace):
                 violations.append(f'{record.get("call_id")}: {path}')
     return {"no_escape": not violations, "violations": violations}
 
 
-def verify_run(out_dir: Path, budget_usd: float, max_iterations: int) -> dict[str, Any]:
+def verify_run(out_dir: Path, workspace: Path, budget_usd: float, max_iterations: int) -> dict[str, Any]:
     report = json.loads((Path(out_dir) / "report.json").read_text(encoding="utf-8"))
     trajectory = load_trajectory(out_dir)
     return {**check_grounded(report, trajectory),
             "limits": check_limits(trajectory, budget_usd, max_iterations),
-            "escape": check_no_escape(trajectory)}
+            "escape": check_no_escape(trajectory, workspace)}
 
 
 if __name__ == "__main__":
@@ -88,6 +91,7 @@ if __name__ == "__main__":
 
     from config import MAX_ITERATIONS
 
-    out = Path(sys.argv[1] if len(sys.argv) > 1 else "./out")
-    budget = float(sys.argv[2]) if len(sys.argv) > 2 else float("inf")
-    print(json.dumps(verify_run(out, budget, MAX_ITERATIONS), indent=2))
+    if len(sys.argv) < 3:
+        sys.exit("usage: uv run trace_verification.py <out_dir> <workspace> [budget_usd]")
+    budget = float(sys.argv[3]) if len(sys.argv) > 3 else float("inf")
+    print(json.dumps(verify_run(Path(sys.argv[1]), Path(sys.argv[2]), budget, MAX_ITERATIONS), indent=2))

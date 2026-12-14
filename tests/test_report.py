@@ -4,7 +4,7 @@ import pytest
 
 from output import OutputWriter
 from report import build_report, render_markdown, validate_report, write_report
-from state import AgentState
+from state import SECTIONS, AgentState
 
 OBS = dict(title="Hardcoded key", description="d", path="app.py", start_line=2, end_line=5,
            confidence="high", read_id="tool-1")
@@ -89,3 +89,29 @@ def test_write_report_requires_reporting_status(tmp_path):
     agent_state.status = "running"
     with pytest.raises(RuntimeError):
         write_report(agent_state, OutputWriter(tmp_path, agent_state.run_id))
+
+
+def test_schema_enums_match_code_constants():
+    from config import CONFIDENCE_LEVELS, MAX_OBSERVATIONS
+    from state import STOP_REASONS
+    schema = json.loads(open("report.schema.json").read())["properties"]
+    assert schema["stop_reason"]["enum"] == list(STOP_REASONS)
+    assert schema["observations"]["maxItems"] == MAX_OBSERVATIONS
+    assert schema["observations"]["items"]["properties"]["confidence"]["enum"] == list(CONFIDENCE_LEVELS)
+    assert sorted(schema["attack_surface"]["required"]) == sorted(SECTIONS)
+
+
+def test_failed_rerun_removes_stale_markdown(tmp_path):
+    agent_state = reporting_state()
+    writer = OutputWriter(tmp_path, agent_state.run_id)
+    (tmp_path / "report.md").write_text("# an old, valid-looking report")
+    agent_state.observations = [dict(OBS)] * 6  # schema-invalid
+    assert write_report(agent_state, writer) == "REPORT_WRITE_FAILED"
+    assert not (tmp_path / "report.md").exists()
+
+
+def test_model_text_cannot_add_markdown_headings():
+    agent_state = reporting_state("agent_finished")
+    agent_state.observations = [{**OBS, "title": "Debug on\n# Fake heading"}]
+    markdown = render_markdown(build_report(agent_state))
+    assert "\n# Fake heading" not in markdown and "Debug on # Fake heading" in markdown

@@ -111,3 +111,18 @@ def test_canonical_resolves_symlinked_dotdot(tmp_path):
     sandbox_reader = WorkspaceReader(ws)
     assert sandbox_reader.canonical("link/../secret.py") == "deep/secret.py"
     assert sandbox_reader.canonical("./app.py") == "app.py" and sandbox_reader.canonical(".") == "."
+
+
+def test_long_read_is_capped(tmp_path):
+    (tmp_path / "big.py").write_text("x = 1\n" * 50)
+    capped_reader = WorkspaceReader(tmp_path, max_lines_per_read=20)
+    file_slice = capped_reader.read_file("big.py")
+    assert (file_slice["start_line"], file_slice["end_line"], file_slice["total_lines"]) == (1, 20, 50)
+    assert file_slice["truncated"] is True and len(file_slice["lines"]) == 20
+    assert capped_reader.read_file("big.py", 41)["truncated"] is False
+
+
+def test_empty_file_reads_as_zero_lines(tmp_path):
+    (tmp_path / "__init__.py").write_text("")
+    file_slice = WorkspaceReader(tmp_path).read_file("__init__.py")
+    assert file_slice["lines"] == [] and file_slice["total_lines"] == 0

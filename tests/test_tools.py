@@ -84,8 +84,8 @@ def test_citation_must_name_the_file_actually_read(state, reader):
     def observation_on(path):
         return {"tool": "record_observation",
                 "args": {**OBSERVATION, "path": path, "start_line": 5, "end_line": 9}}
-    assert pre_tool_guardrail(state, observation_on("secret.py"), reader, True)["event"] == "OBSERVATION_REJECTED"
-    assert pre_tool_guardrail(state, observation_on("deep/secret.py"), reader, True)["allow"] is True
-    assert pre_tool_guardrail(state, observation_on("link/../secret.py"), reader, True)["allow"] is True
+    assert pre_tool_guardrail(state, observation_on("secret.py"), reader)["event"] == "OBSERVATION_REJECTED"
+    assert pre_tool_guardrail(state, observation_on("deep/secret.py"), reader)["allow"] is True
+    assert pre_tool_guardrail(state, observation_on("link/../secret.py"), reader)["allow"] is True
     run_tool("record_observation", observation_on("link/../secret.py")["args"], state, reader, "tool-3")
     assert state.observations[-1]["path"] == "deep/secret.py"

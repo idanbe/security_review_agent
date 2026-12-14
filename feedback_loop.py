@@ -13,9 +13,10 @@ Feedback Loop - the one place that runs the agent (§8, §9)
 
 The loop stops for exactly one stop_reason. State moves only through transition() (Rule 12),
 and every step is logged before the next one runs (Rule 14).
-The loop knows no tool by name: adding a tool = a registry entry + an implementation.
+The loop knows no tool by name. Adding a tool = a tool_registry entry + an implementation in
+tools.py + its REQUIRED_KEYS in post_tool_guardrail.py.
 
-Run: uv run --env-file .env feedback_loop.py <workspace> <out_dir>
+Run: uv run --env-file .env feedback_loop.py --workspace <repo> --out <dir> --budget 0.05  (same as main.py)
 """
 
 import itertools
@@ -91,7 +92,7 @@ class ToolOutcome:
     """What happened to one proposed tool call."""
     event: str
     output_for_llm: dict[str, Any]
-    reason: str | None = None
+    reason: str | None = None  # why it was rejected or failed; None on success
     args: dict | None = None
     pre_check: dict | None = None
     post_check: dict | None = None
@@ -234,7 +235,7 @@ def run_tool_call(run: AgentRun, tool_name: str, args: dict, tool_call_id: str) 
     state.pending_tool_call = {"tool": tool_name, "args": args}
 
     # The pre-tool guardrail decides
-    pre_check = pre_tool_guardrail(state, state.pending_tool_call, run.reader, budget_left=True)
+    pre_check = pre_tool_guardrail(state, state.pending_tool_call, run.reader)
     if not pre_check["allow"]:
         state.pending_tool_call = None
         return ToolOutcome(pre_check["event"], {"error": pre_check["reason"]}, pre_check["reason"],
@@ -266,7 +267,7 @@ def observe(run: AgentRun, planned: PlannedAction, outcome: ToolOutcome) -> None
     reply = planned.reply
     post_check = outcome.post_check or {}
     run.writer.log_step(
-        reply.tool_name or "validate_tool_call", phase="act",
+        reply.tool_name or "invalid_tool_call", phase="observe",
         call_id=planned.tool_call_id, parent_call_id=planned.llm_call_id,
         inputs={"tool": reply.tool_name, "args": planned.args if planned.args is not None else reply.args_raw},
         decision=outcome.pre_check, outputs=outcome.output_for_llm, outcome=outcome.event,
@@ -321,11 +322,12 @@ def run_agent_loop(config: RunConfig, provider: LLMProvider, reader: WorkspaceRe
         outcome = act(run, planned)
         observe(run, planned, outcome)
 
-    done(run)
+    write_final_report(run)
     return state
 
 
-def done(run: AgentRun) -> None:
+def write_final_report(run: AgentRun) -> None:
+    """DONE: every run that reached `reporting` ends with a report (§3 "No report")."""
     if run.state.status == "reporting":
         transition(run.state, write_report(run.state, run.writer), run.writer)
 
@@ -336,21 +338,7 @@ def elapsed_ms(started: float) -> int:
 
 if __name__ == "__main__":
     import sys
-    from pathlib import Path
 
-    from config import build_run_config, check_start
-    from llm_provider import OpenRouterProvider
+    from main import main  # main.py owns the start checks, crash handling and exit codes
 
-    if len(sys.argv) != 3:
-        sys.exit("usage: uv run --env-file .env feedback_loop.py <workspace> <out_dir>  (prefer main.py)")
-    demo_config = build_run_config(sys.argv[1], sys.argv[2], 0.05)
-    start_errors = check_start(demo_config)
-    if start_errors:
-        sys.exit(f"cannot start: {start_errors}")
-    demo_state = AgentState.new()
-    demo_writer = OutputWriter(demo_config.out_path, demo_state.run_id)
-    transition(demo_state, "RUN_STARTED", demo_writer)
-    run_agent_loop(demo_config, OpenRouterProvider(demo_config.model, demo_config.max_tokens_per_call),
-                   WorkspaceReader(demo_config.workspace), demo_writer, demo_state)
-    print(demo_state.status, demo_state.stop_reason, f"observations={len(demo_state.observations)}",
-          Path(demo_config.out_path))
+    sys.exit(main())

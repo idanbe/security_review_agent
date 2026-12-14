@@ -10,7 +10,7 @@ Run: uv run tools.py
 
 from typing import Any, Callable
 
-from pre_tool_guardrail import MAX_OBSERVATIONS
+from config import MAX_OBSERVATIONS
 from state import AgentState
 from workspace import ToolFailed, WorkspaceReader
 

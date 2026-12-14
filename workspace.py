@@ -12,6 +12,8 @@ import os
 import stat
 from pathlib import Path
 
+from config import MAX_LINES_PER_READ
+
 BINARY_SNIFF_BYTES = 8192
 
 
@@ -32,8 +34,9 @@ class ToolFailed(Exception):
 
 
 class WorkspaceReader:
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, max_lines_per_read: int = MAX_LINES_PER_READ):
         self.root = Path(root).resolve()
+        self.max_lines_per_read = max_lines_per_read
 
     def resolve(self, relative_path: str) -> Path:
         """Rule 2: deny absolute paths, `..` escapes and symlinks pointing out."""
@@ -78,10 +81,12 @@ class WorkspaceReader:
         total_lines = len(lines)
         first_line = max(1, start_line)
         last_line = total_lines if end_line is None else min(end_line, total_lines)
-        if first_line > last_line:
+        if first_line > last_line and total_lines > 0:
             raise ToolFailed("bad_range")
-        return {"path": relative_path, "start_line": first_line, "end_line": last_line,
-                "total_lines": total_lines, "lines": lines[first_line - 1:last_line]}
+        capped_last_line = min(last_line, first_line + self.max_lines_per_read - 1)
+        return {"path": relative_path, "start_line": first_line, "end_line": capped_last_line,
+                "total_lines": total_lines, "truncated": capped_last_line < last_line,
+                "lines": lines[first_line - 1:capped_last_line]}
 
 
 def _read_bytes_no_follow(path: Path) -> bytes:

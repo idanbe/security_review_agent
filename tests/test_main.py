@@ -1,6 +1,6 @@
 import json
 
-from conftest import tool_reply
+from helpers import tool_reply
 from llm_provider import ScriptedProvider
 from main import main
 from state import SECTIONS
@@ -13,7 +13,7 @@ def cli_args(ws, out, budget="1"):
 def test_missing_workspace_writes_fatal_report(tmp_path):
     code = main(cli_args(tmp_path / "nope", tmp_path / "o"), provider=ScriptedProvider([]))
     report = json.loads((tmp_path / "o/report.json").read_text())
-    assert code == 0 and report["stop_reason"] == "fatal_error"
+    assert code == 2 and report["stop_reason"] == "fatal_error"
     assert report["errors"][0] == {"source": "validator", "code": "workspace_not_a_directory",
                               "reason": "workspace_not_a_directory"}
 
@@ -65,3 +65,17 @@ def test_trace_check_failure_is_not_a_traceback(ws, tmp_path, monkeypatch, capsy
               tool_reply("request_report")]
     assert main(cli_args(ws, tmp_path / "o"), provider=ScriptedProvider(script)) == 0
     assert "trace_check: failed" in capsys.readouterr().out
+
+
+def test_out_inside_workspace_writes_nothing(ws, tmp_path, capsys):
+    before = sorted(path.name for path in ws.rglob("*"))
+    code = main(cli_args(ws, ws / "out"), provider=ScriptedProvider([]))
+    assert code == 1
+    assert sorted(path.name for path in ws.rglob("*")) == before
+    assert json.loads(capsys.readouterr().out)["errors"][0]["code"] == "out_inside_workspace"
+
+
+def test_failed_run_has_non_zero_exit_code(ws, tmp_path):
+    from llm_provider import LLMError
+    assert main(cli_args(tmp_path / "nope", tmp_path / "o"), provider=ScriptedProvider([])) == 2
+    assert main(cli_args(ws, tmp_path / "o2"), provider=ScriptedProvider([LLMError(401, "bad key")])) == 2

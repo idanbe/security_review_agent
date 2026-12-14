@@ -6,8 +6,8 @@ def call(tool_name, **args):
     return {"tool": tool_name, "args": args}
 
 
-def decide(state, reader, tool_call, budget_left=True):
-    return pre_tool_guardrail(state, tool_call, reader, budget_left)
+def decide(state, reader, tool_call):
+    return pre_tool_guardrail(state, tool_call, reader)
 
 
 OBSERVATION = dict(title="t", description="d", path="app.py", start_line=2, end_line=5, confidence="high")
@@ -95,7 +95,24 @@ def test_not_found_needs_paths_checked(state, reader):
     assert decide(state, reader, checked)["allow"] is True
 
 
-def test_report_rejected_while_sections_empty_and_budget_left(state, reader):
+def test_report_rejected_while_sections_empty(state, reader):
     decision = decide(state, reader, call("request_report"))
     assert decision["event"] == "REPORT_REJECTED" and "entry_points" in decision["reason"]
-    assert decide(state, reader, call("request_report"), budget_left=False)["allow"] is True
+    for section in state.attack_surface:
+        state.attack_surface[section] = {"not_found": True, "paths_checked": ["."]}
+    assert decide(state, reader, call("request_report"))["allow"] is True
+
+
+def test_not_found_paths_must_have_been_looked_at(state, reader):
+    imagined = call("record_attack_surface", section="project", not_found=True, paths_checked=["never/looked"])
+    decision = decide(state, reader, imagined)
+    assert decision["event"] == "ATTACK_SURFACE_REJECTED" and "never/looked" in decision["reason"]
+    looked = call("record_attack_surface", section="project", not_found=True, paths_checked=[".", "app.py"])
+    assert decide(state, reader, looked)["allow"] is True
+
+
+def test_not_found_cannot_erase_recorded_entries(state, reader):
+    state.attack_surface["project"] = [{"summary": "s", "path": "app.py", "start_line": 1, "end_line": 2,
+                                        "read_id": "tool-1"}]
+    tool_call = call("record_attack_surface", section="project", not_found=True, paths_checked=["."])
+    assert decide(state, reader, tool_call)["reason"] == "section_has_entries: project"

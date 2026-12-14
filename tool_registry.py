@@ -12,6 +12,7 @@ Run: uv run tool_registry.py
 
 from typing import Any
 
+from config import MAX_LINES_PER_READ, MAX_OBSERVATIONS
 from state import SECTIONS
 
 _PATH = {"type": "string", "description": "Path relative to the workspace root."}
@@ -29,7 +30,8 @@ TOOL_REGISTRY: dict[str, dict[str, Any]] = {
         "parameters": _schema({"path": _PATH}, ["path"]),
     },
     "read_file": {
-        "description": "Read a file, or a line range of it. Returns numbered lines and a read_id.",
+        "description": ("Read a file, or a line range of it. Returns numbered lines and a read_id. "
+                        f"At most {MAX_LINES_PER_READ} lines per call; truncated=true means ask for the next range."),
         "parameters": _schema({"path": _PATH, "start_line": _LINE, "end_line": _LINE}, ["path"]),
     },
     "record_attack_surface": {
@@ -49,7 +51,7 @@ TOOL_REGISTRY: dict[str, dict[str, Any]] = {
     },
     "record_observation": {
         "description": (
-            "Record one security observation (max 5), citing lines you already read. "
+            f"Record one security observation (max {MAX_OBSERVATIONS}), citing lines you already read. "
             "confidence: high | medium | low."),
         "parameters": _schema({
             "title": {"type": "string"},
@@ -57,7 +59,7 @@ TOOL_REGISTRY: dict[str, dict[str, Any]] = {
             "path": _PATH,
             "start_line": _LINE,
             "end_line": _LINE,
-            # Rule 6 is checked by the gateway, so a bad value is OBSERVATION_REJECTED (§7).
+            # Rule 6 is checked by the pre-tool guardrail, so a bad value is OBSERVATION_REJECTED (§7).
             "confidence": {"type": "string"},
         }, ["title", "description", "path", "start_line", "end_line", "confidence"]),
     },

@@ -19,12 +19,11 @@ from typing import Any
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import best_match
 
+from config import CONFIDENCE_LEVELS, MAX_OBSERVATIONS
 from state import AgentState
 from tool_registry import get_tool_metadata
 from workspace import PathDenied, WorkspaceReader
 
-MAX_OBSERVATIONS = 5
-CONFIDENCE_LEVELS = ("high", "medium", "low")
 LINE_FIELDS = ("start_line", "end_line")
 ATTACK_SURFACE_ENTRY_FIELDS = ("summary", "path", "start_line", "end_line")
 
@@ -71,11 +70,24 @@ def not_grounded_reason(args: dict) -> str:
     return f'not_grounded: {args["path"]}:{args["start_line"]}-{args["end_line"]}'
 
 
+def check_not_found(state: AgentState, args: dict, reader: WorkspaceReader) -> Decision | None:
+    """not_found is a claim too: it may only cite paths the agent listed or read, and never
+    erase entries already recorded for the section."""
+    section = args["section"]
+    if not args.get("paths_checked"):
+        return _decision(False, "not_found needs paths_checked", "ATTACK_SURFACE_REJECTED")
+    if isinstance(state.attack_surface[section], list) and state.attack_surface[section]:
+        return _decision(False, f"section_has_entries: {section}", "ATTACK_SURFACE_REJECTED")
+    looked_at = set(state.listed_dirs) | {read["path"] for read in state.reads}
+    never_looked_at = [path for path in args["paths_checked"] if reader.canonical(path) not in looked_at]
+    if never_looked_at:
+        return _decision(False, f"paths_not_listed_or_read: {never_looked_at}", "ATTACK_SURFACE_REJECTED")
+    return None
+
+
 def check_attack_surface(state: AgentState, args: dict, reader: WorkspaceReader) -> Decision | None:
     if args.get("not_found"):
-        if not args.get("paths_checked"):
-            return _decision(False, "not_found needs paths_checked", "ATTACK_SURFACE_REJECTED")
-        return None
+        return check_not_found(state, args, reader)
     missing_fields = [name for name in ATTACK_SURFACE_ENTRY_FIELDS if name not in args]
     if missing_fields:
         return _decision(False, f"missing fields: {missing_fields}", "ATTACK_SURFACE_REJECTED")
@@ -94,17 +106,18 @@ def check_observation(state: AgentState, args: dict, reader: WorkspaceReader) ->
     return None
 
 
-def check_report_ready(state: AgentState, budget_left: bool) -> Decision | None:
+def check_report_ready(state: AgentState) -> Decision | None:
+    # Rule 11 allows a report with empty sections only when the budget is gone. The loop stops
+    # before an LLM call it can't afford, so a request_report always arrives with budget left.
     empty_sections = state.empty_sections()
-    if budget_left and empty_sections:
+    if empty_sections:
         return _decision(False, f"empty_sections: {empty_sections}", "REPORT_REJECTED")
     return None
 
 
 # --- the guardrail ------------------------------------------------------------------
 
-def pre_tool_guardrail(state: AgentState, tool_call: dict, reader: WorkspaceReader,
-                       budget_left: bool) -> Decision:
+def pre_tool_guardrail(state: AgentState, tool_call: dict, reader: WorkspaceReader) -> Decision:
     tool_name = tool_call.get("tool")
     args = tool_call.get("args")
 
@@ -124,12 +137,13 @@ def pre_tool_guardrail(state: AgentState, tool_call: dict, reader: WorkspaceRead
         return _decision(False, f"path_denied: {denied_reason}", "PATH_DENIED")
 
     # tool-specific rules
-    tool_checks = {
-        "record_attack_surface": lambda: check_attack_surface(state, args, reader),
-        "record_observation": lambda: check_observation(state, args, reader),
-        "request_report": lambda: check_report_ready(state, budget_left),
-    }
-    blocked = tool_checks.get(tool_name, lambda: None)()
+    blocked = None
+    if tool_name == "record_attack_surface":
+        blocked = check_attack_surface(state, args, reader)
+    elif tool_name == "record_observation":
+        blocked = check_observation(state, args, reader)
+    elif tool_name == "request_report":
+        blocked = check_report_ready(state)
     return blocked or _decision(True, "ok", "ALLOWED")
 
 
@@ -148,4 +162,4 @@ if __name__ == "__main__":
         ("grounded", {"tool": "record_observation", "args": {**observation, "start_line": 10, "end_line": 12}}),
     ]
     for label, tool_call in cases:
-        print(f"{label:<14}", pre_tool_guardrail(demo_state, tool_call, demo_reader, True))
+        print(f"{label:<14}", pre_tool_guardrail(demo_state, tool_call, demo_reader))

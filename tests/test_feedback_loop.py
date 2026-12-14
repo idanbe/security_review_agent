@@ -1,7 +1,7 @@
 import dataclasses
 import json
 
-from conftest import tool_reply
+from helpers import tool_reply
 from config import build_run_config
 from feedback_loop import next_call_estimate, transition
 from llm_provider import LLMError, LLMReply

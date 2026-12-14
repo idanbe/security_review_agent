@@ -54,7 +54,19 @@ def test_too_many_iterations_or_observations_flagged():
     assert check_limits(accepted, 1.0, 40)["within_limits"] is False
 
 
-def test_escape_in_successful_read_flagged():
-    assert check_no_escape([read_record(path="../etc/passwd")])["no_escape"] is False
-    assert check_no_escape([read_record(path="/etc/passwd")])["no_escape"] is False
-    assert check_no_escape([read_record(path="../etc/passwd", outcome="PATH_DENIED")])["no_escape"] is True
+def test_escape_in_successful_read_flagged(tmp_path):
+    assert check_no_escape([read_record(path="../etc/passwd")], tmp_path)["no_escape"] is False
+    assert check_no_escape([read_record(path="/etc/passwd")], tmp_path)["no_escape"] is False
+    assert check_no_escape([read_record(path="../etc/passwd", outcome="PATH_DENIED")], tmp_path)["no_escape"] is True
+
+
+def test_dotdot_inside_workspace_is_not_an_escape(tmp_path):
+    (tmp_path / "sub").mkdir()
+    assert check_no_escape([read_record(path="sub/../a.py")], tmp_path)["no_escape"] is True
+
+
+def test_symlink_escape_is_flagged(tmp_path):
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    (workspace / "etc_link").symlink_to("/etc")
+    assert check_no_escape([read_record(path="etc_link/passwd")], workspace)["no_escape"] is False

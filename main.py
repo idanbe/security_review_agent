@@ -4,6 +4,8 @@ main.py - CLI and start_run (§8 start_run, Decision 1)
 Every exit path ends with a report (§3 "No report"): a failed start check writes an
 error report, and any crash or Ctrl-C becomes UNKNOWN_EVENT -> fatal_error -> report.
 
+Exit codes: 0 review finished, 2 report written but the run stopped early, 1 no report.
+
 Run: uv run --env-file .env main.py --workspace /path/to/repo --out /path/outside/repo --budget 0.10
 """
 
@@ -19,6 +21,11 @@ from report import write_report
 from state import AgentState
 from trace_verification import verify_run
 from workspace import WorkspaceReader
+
+EXIT_FINISHED = 0       # the agent finished its review and the report is written
+EXIT_NO_REPORT = 1      # no report file could be written
+EXIT_STOPPED_EARLY = 2  # a report is written, but the run stopped on a limit or a failure
+FINISHED_STOP_REASONS = ("agent_finished", "observation_cap")
 
 
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -61,7 +68,7 @@ def report_crash(state: AgentState, writer: OutputWriter, crash: BaseException) 
 
 def print_trace_check(config: RunConfig) -> None:
     try:
-        result = verify_run(config.out_path, config.budget_usd, config.max_iterations)
+        result = verify_run(config.out_path, config.workspace, config.budget_usd, config.max_iterations)
     except Exception as check_error:
         print(f"trace_check: failed ({type(check_error).__name__}: {check_error})")
         return
@@ -70,16 +77,30 @@ def print_trace_check(config: RunConfig) -> None:
           f'no_escape={result["escape"]["no_escape"]}')
 
 
+def print_error_without_report(state: AgentState, code: str, reason: str) -> int:
+    """No output folder we may write to: the error goes to stdout instead."""
+    print(json.dumps({"run_id": state.run_id, "stop_reason": "fatal_error",
+                      "errors": [{"source": "validator", "code": code, "reason": reason}]}))
+    return EXIT_NO_REPORT
+
+
+def exit_code(state: AgentState) -> int:
+    if state.report_status != "written":
+        return EXIT_NO_REPORT
+    return EXIT_FINISHED if state.stop_reason in FINISHED_STOP_REASONS else EXIT_STOPPED_EARLY
+
+
 def main(argv: list[str] | None = None, provider: LLMProvider | None = None) -> int:
     args = parse_args(argv)
     config = build_run_config(args.workspace, args.out, args.budget)
     state = AgentState.new()
+    # Checked before anything is created: the workspace is never written to (Rule 3).
+    if config.out_path.is_relative_to(config.workspace):
+        return print_error_without_report(state, "out_inside_workspace", str(config.out_path))
     try:
         writer = OutputWriter(config.out_path, state.run_id)
     except OSError as out_error:
-        print(json.dumps({"run_id": state.run_id, "stop_reason": "fatal_error", "errors": [
-            {"source": "validator", "code": "out_not_writable", "reason": str(out_error)}]}))
-        return 1
+        return print_error_without_report(state, "out_not_writable", str(out_error))
 
     try:
         start_run(config, state, writer, provider)
@@ -90,7 +111,7 @@ def main(argv: list[str] | None = None, provider: LLMProvider | None = None) -> 
           f"observations={len(state.observations)} cost=${state.cost_spent_usd:.4f} out={config.out_path}")
     if state.report_status == "written":
         print_trace_check(config)
-    return 0 if state.status == "done" else 1
+    return exit_code(state)
 
 
 if __name__ == "__main__":

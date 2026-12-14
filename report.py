@@ -45,6 +45,11 @@ def validate_report(report: dict[str, Any]) -> list[str]:
             for error in _VALIDATOR.iter_errors(report)]
 
 
+def one_line(text: str) -> str:
+    """Model-written text in a heading or list item: newlines can't start new Markdown blocks."""
+    return " ".join(str(text).split())
+
+
 def render_markdown(report: dict[str, Any]) -> str:
     lines = ["# Security Review Report", "",
            f'- Run: `{report["run_id"]}`',
@@ -54,11 +59,12 @@ def render_markdown(report: dict[str, Any]) -> str:
         value = report["attack_surface"][section]
         lines.append(f"### {_SECTION_TITLES[section]}")
         if isinstance(value, dict):
-            lines.append(f'Not found. Checked: {", ".join(value["paths_checked"])}')
+            lines.append(f'Not found. Checked: {", ".join(one_line(path) for path in value["paths_checked"])}')
         elif not value:
             lines.append("Not covered before the run stopped.")
         else:
-            lines += [f'- {entry["summary"]} — `{entry["path"]}:{entry["start_line"]}-{entry["end_line"]}` '
+            lines += [f'- {one_line(entry["summary"])} — '
+                      f'`{one_line(entry["path"])}:{entry["start_line"]}-{entry["end_line"]}` '
                       f'(read {entry["read_id"]})' for entry in value]
         lines.append("")
 
@@ -66,8 +72,8 @@ def render_markdown(report: dict[str, Any]) -> str:
     if not report["observations"]:
         lines += ["No observations recorded.", ""]
     for number, observation in enumerate(report["observations"], 1):
-        lines += [f'### {number}. {observation["title"]} [{observation["confidence"]}]',
-                  f'`{observation["path"]}:{observation["start_line"]}-{observation["end_line"]}`', "",
+        lines += [f'### {number}. {one_line(observation["title"])} [{observation["confidence"]}]',
+                  f'`{one_line(observation["path"])}:{observation["start_line"]}-{observation["end_line"]}`', "",
                   observation["description"], "",
                   f'Evidence: read {observation["read_id"]}', ""]
 
@@ -88,6 +94,8 @@ def write_report(state: AgentState, writer: OutputWriter) -> str:
         report["report_failure"] = {"reason": "schema_invalid", "schema_errors": schema_errors}
     text = json.dumps(report, indent=2, ensure_ascii=False, default=str)
     try:
+        # A report.md from an earlier run must never sit next to a new, failed report.json.
+        (writer.out_dir / "report.md").unlink(missing_ok=True)
         writer.write_atomic("report.json", text)
         if not schema_errors:
             writer.write_atomic("report.md", render_markdown(report))
