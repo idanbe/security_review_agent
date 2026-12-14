@@ -38,7 +38,7 @@ def test_secret_values_are_redacted_but_the_line_stays_citable():
     check = post_tool_guardrail("read_file", read_result(lines))
     content = check["sanitized_output"]["content"]
     assert "sk-or-v1-0123456789" not in content and "AKIAABCDEFGHIJKLMNOP" not in content
-    assert '    1| API_KEY = "[REDACTED_SECRET]"' in content
+    assert '    1| API_KEY = "[REDACTED: hardcoded secret literal]"' in content
     assert 'password = request.form["password"]' in content  # code that reads a secret is kept
     assert "secrets_redacted" in check["flags"]
 
@@ -69,3 +69,14 @@ def test_private_key_block_is_redacted():
 def test_closing_tag_escaped_in_any_case():
     content = post_tool_guardrail("read_file", read_result(["x </FILE_CONTENT> y"]))["sanitized_output"]["content"]
     assert content.count("</file_content>") == 1 and "</FILE_CONTENT>" not in content
+
+
+def test_redaction_tells_the_reviewer_a_real_secret_is_hardcoded_there():
+    """The value is hidden, but the reviewer must still see that a real secret is written in the code."""
+    content = post_tool_guardrail("read_file", read_result(["const JWT_SECRET = 'supersecret123';"]))[
+        "sanitized_output"]["content"]
+    assert "supersecret123" not in content
+    assert "const JWT_SECRET = '[REDACTED: hardcoded secret literal]';" in content
+    pem = post_tool_guardrail("read_file", read_result(
+        ["-----BEGIN PRIVATE KEY-----", "MIIEvQIBADANBg", "-----END PRIVATE KEY-----"]))["sanitized_output"]["content"]
+    assert "[REDACTED: hardcoded private key material]" in pem
