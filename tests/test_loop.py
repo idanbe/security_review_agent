@@ -6,6 +6,7 @@ from config import build_run_config
 from llm_provider import LLMError, LLMReply
 from output import OutputWriter
 from state import SECTIONS, AgentState
+from trace_verification import check_grounded, load_trajectory
 
 FULL = [tc("list_dir", path="."), tc("read_file", path="app.py"),
         *[tc("record_attack_surface", section=s, summary="s", path="app.py", start_line=1, end_line=3)
@@ -25,6 +26,7 @@ def test_happy_path(run):
     report = json.loads((r.out / "report.json").read_text())
     assert report["observations"][0]["read_id"] == "tool-2"
     assert (r.out / "report.md").exists()
+    assert check_grounded(report, load_trajectory(r.out)) == {"grounded": True, "violations": []}
 
 
 def test_budget_hard_stop(run):

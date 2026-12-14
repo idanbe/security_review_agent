@@ -17,6 +17,7 @@ from llm_provider import LLMProvider, OpenRouterProvider
 from output import OutputWriter
 from report import write_report
 from state import AgentState
+from trace_verification import verify_run
 from workspace import WorkspaceReader
 
 
@@ -70,6 +71,10 @@ def main(argv: list[str] | None = None, provider: LLMProvider | None = None) -> 
 
     print(f"status={state.status} stop_reason={state.stop_reason} "
           f"observations={len(state.observations)} cost=${state.cost_spent_usd:.4f} out={config.out_path}")
+    if state.report_status == "written":
+        v = verify_run(config.out_path, config.budget_usd, config.max_iterations)
+        print(f'trace_check: grounded={v["grounded"]} within_limits={v["limits"]["within_limits"]} '
+              f'no_escape={v["escape"]["no_escape"]}')
     return 0 if state.status == "done" else 1
 
 

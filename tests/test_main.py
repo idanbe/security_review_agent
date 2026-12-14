@@ -25,7 +25,9 @@ def test_full_run_through_cli(ws, tmp_path, capsys):
               tc("request_report")]
     code = main(args(ws, tmp_path / "o"), provider=ScriptedProvider(script))
     assert code == 0
-    assert "stop_reason=agent_finished" in capsys.readouterr().out
+    printed = capsys.readouterr().out
+    assert "stop_reason=agent_finished" in printed
+    assert "trace_check: grounded=True within_limits=True no_escape=True" in printed
     assert (tmp_path / "o/report.md").exists() and (tmp_path / "o/trajectory.jsonl").exists()
 
 
