@@ -14,6 +14,10 @@ from pathlib import Path
 
 from config import MAX_LINES_PER_READ
 
+# A file whose first 8 KB contain a zero byte is treated as binary and not read: text almost never
+# has one, while images, archives and compiled files almost always do (git uses the same test).
+# Reading binary data would fill the LLM's context with garbage. Known misses: UTF-16 text is
+# refused, and a binary file with no zero byte in its first 8 KB is read as replacement characters.
 BINARY_SNIFF_BYTES = 8192
 
 
