@@ -1,3 +1,5 @@
+import pytest
+
 from post_tool_guardrail import post_tool_guardrail
 
 
@@ -80,3 +82,14 @@ def test_redaction_tells_the_reviewer_a_real_secret_is_hardcoded_there():
     pem = post_tool_guardrail("read_file", read_result(
         ["-----BEGIN PRIVATE KEY-----", "MIIEvQIBADANBg", "-----END PRIVATE KEY-----"]))["sanitized_output"]["content"]
     assert "[REDACTED: hardcoded private key material]" in pem
+
+
+@pytest.mark.parametrize("line, secret", [
+    ('static const char* ADMIN_PASS = "Adm1n!2024";', "Adm1n!2024"),  # leaked in a real run
+    ("db_pass: 'letmein123'", "letmein123"),
+    ("DB_PWD=hunter22x", "hunter22x"),
+    ('const userPwd = "s3cretPw";', "s3cretPw"),
+])
+def test_short_password_names_are_redacted(line, secret):
+    content = post_tool_guardrail("read_file", read_result([line]))["sanitized_output"]["content"]
+    assert secret not in content and "[REDACTED: hardcoded secret literal]" in content

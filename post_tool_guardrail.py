@@ -46,21 +46,22 @@ INJECTION_PATTERNS = (
     "you are now",
 )
 
-# ponytail: a few well-known secret shapes, not a full secret scanner. Add patterns as they show up.
+# a few well-known secret shapes, not a full secret scanner. Add patterns as they show up.
 SECRET_TOKEN_PATTERN = re.compile(
     r"sk-[A-Za-z0-9_\-]{20,}"          # OpenAI / OpenRouter style keys
     r"|AKIA[0-9A-Z]{16}"               # AWS access key id
     r"|gh[pousr]_[A-Za-z0-9]{36,}"     # GitHub tokens
     r"|xox[abprs]-[A-Za-z0-9\-]{10,}"  # Slack tokens
 )
-# A quoted literal assigned to a secret-looking name: password = "hunter22"
+# A quoted literal assigned to a secret-looking name: password = "hunter22", ADMIN_PASS = "...", userPwd = "..."
+# "pass" also covers password/passwd; a false match (bypass = "...") only hides a harmless value.
 SECRET_ASSIGNMENT_PATTERN = re.compile(
-    r"""(?i)((?:password|passwd|secret|api[_-]?key|token|access[_-]?key)\w*["']?\s*[:=]\s*)(["'])([^"']{6,})\2""")
+    r"""(?i)((?:pass|pwd|secret|api[_-]?key|token|access[_-]?key)\w*["']?\s*[:=]\s*)(["'])([^"']{6,})\2""")
 PRIVATE_KEY_BEGIN = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")
 PRIVATE_KEY_END = re.compile(r"-----END [A-Z ]*PRIVATE KEY-----")
 # A .env style line with an unquoted value: API_KEY=abc123 (quoted values are handled above)
 DOTENV_SECRET_PATTERN = re.compile(
-    r"^(\s*[A-Z0-9_]*(?:PASSWORD|SECRET|KEY|TOKEN)[A-Z0-9_]*\s*=\s*)([^\s\"'\[]\S{5,})\s*$")
+    r"^(\s*[A-Z0-9_]*(?:PASS|PWD|SECRET|KEY|TOKEN)[A-Z0-9_]*\s*=\s*)([^\s\"'\[]\S{5,})\s*$")
 
 
 def find_missing_keys(tool_name: str, output: Any) -> str | None:
