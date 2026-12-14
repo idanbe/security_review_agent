@@ -11,7 +11,7 @@ Feedback Loop - the one place that runs the agent
            rejected - back to the LLM so it can correct its next call
   DONE     write the report
 
-The loop stops for exactly one stop_reason. State.status changes only inside transition(),
+The loop stops for exactly one stop_reason. State.status changes only inside apply_event(),
 and every step is on disk before the next one runs, so a crash never loses a step.
 The loop knows no tool by name. Adding a tool = a tool_registry entry + an implementation in
 tools.py + its REQUIRED_KEYS in post_tool_guardrail.py.
@@ -38,7 +38,7 @@ from tools import run_tool
 from workspace import WorkspaceReader
 
 # Every allowed (status, event) pair -> (next status, stop_reason). Anything else is a fatal error.
-TRANSITIONS: dict[tuple[str, str], tuple[str, str | None]] = {
+TRANSITION_TABLE: dict[tuple[str, str], tuple[str, str | None]] = {
     ("idle", "RUN_STARTED"): ("running", None),
     ("idle", "RUN_START_FAILED"): ("reporting", "fatal_error"),
     **{("running", event): ("running", None) for event in (
@@ -101,10 +101,10 @@ class ToolOutcome:
 
 # --- state machine --------------------------------------------------------------------
 
-def transition(state: AgentState, event: str, writer: OutputWriter) -> None:
+def apply_event(state: AgentState, event: str, writer: OutputWriter) -> None:
     """The only place State.status changes. An event the table doesn't cover stops the run safely."""
     previous_status = state.status
-    target = TRANSITIONS.get((previous_status, event))
+    target = TRANSITION_TABLE.get((previous_status, event))
     if target is None:
         target = ("reporting", "fatal_error")
         event = f"UNKNOWN_EVENT ({event} in {previous_status})"
@@ -169,7 +169,7 @@ def call_llm(run: AgentRun, messages: list[dict], llm_call_id: str) -> LLMReply 
                  outputs={"tool": reply.tool_name, "args_raw": reply.args_raw, "content": reply.content,
                           "extra_tool_calls_dropped": reply.extra_tool_calls},
                  input_tokens=reply.input_tokens, output_tokens=reply.output_tokens, cost_usd=cost)
-    transition(run.state, "LLM_CALLED", run.writer)
+    apply_event(run.state, "LLM_CALLED", run.writer)
     return reply
 
 
@@ -184,7 +184,7 @@ def handle_llm_error(run: AgentRun, error: LLMError, llm_call_id: str, inputs: d
     event = "LLM_RETRY" if should_retry else "LLM_FAILED"
     log_llm_call(run, llm_call_id, inputs, started, outcome=event, retries=state.llm_retry_count,
                  outputs={"error_status": error.status, "error": error.message})
-    transition(state, event, run.writer)
+    apply_event(state, event, run.writer)
     if should_retry:
         run.sleep(2 ** (state.llm_retry_count - 1))  # 1, 2, 4, 8 seconds
 
@@ -218,7 +218,7 @@ def plan(run: AgentRun) -> PlannedAction | None:
     messages = build_messages(run)
     limit_event = limit_reached_event(run, messages)
     if limit_event:
-        transition(run.state, limit_event, run.writer)
+        apply_event(run.state, limit_event, run.writer)
         return None
 
     llm_call_id = f"llm-{next(run.llm_call_numbers)}"
@@ -287,10 +287,10 @@ def record_outcome(run: AgentRun, outcome: ToolOutcome, tool_name: str | None) -
         state.add_error("validator", outcome.event, outcome.reason)
     elif outcome.event == "TOOL_FAILED":
         state.add_error("tool", outcome.reason, f'{tool_name} {(outcome.args or {}).get("path")}')
-    transition(state, outcome.event, run.writer)
+    apply_event(state, outcome.event, run.writer)
     if (outcome.event in REJECTION_EVENTS
             and state.llm_invalid_output_count >= run.config.max_llm_invalid_outputs):
-        transition(state, "LLM_INVALID_OUTPUT_LIMIT_REACHED", run.writer)
+        apply_event(state, "LLM_INVALID_OUTPUT_LIMIT_REACHED", run.writer)
 
 
 def send_feedback(conversation: list[dict], reply: LLMReply, args_are_valid: bool, output: dict) -> None:
@@ -333,7 +333,7 @@ def run_agent_loop(config: RunConfig, provider: LLMProvider, reader: WorkspaceRe
 def write_final_report(run: AgentRun) -> None:
     """DONE: every run that reached `reporting` ends with a report - a run without one is a failure."""
     if run.state.status == "reporting":
-        transition(run.state, write_report(run.state, run.writer), run.writer)
+        apply_event(run.state, write_report(run.state, run.writer), run.writer)
 
 
 def elapsed_ms(started: float) -> int:

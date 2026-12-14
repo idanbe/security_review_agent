@@ -42,7 +42,7 @@ def state():
 @pytest.fixture
 def run(ws, tmp_path):
     """Run the feedback loop against `ws` with a scripted LLM; returns state, out dir, provider, sleeps."""
-    from feedback_loop import run_agent_loop, transition
+    from feedback_loop import run_agent_loop, apply_event
 
     (ws / "app.py").write_text(INJECTED_FIRST_LINE + "".join(f"line {number}\n" for number in range(2, 11)))
 
@@ -55,7 +55,7 @@ def run(ws, tmp_path):
         writer = OutputWriter(out_dir, agent_state.run_id)
         provider = ScriptedProvider(script)
         sleeps = []
-        transition(agent_state, "RUN_STARTED", writer)
+        apply_event(agent_state, "RUN_STARTED", writer)
         run_agent_loop(config, provider, WorkspaceReader(ws), writer, agent_state, sleep=sleeps.append)
         return SimpleNamespace(state=agent_state, out=out_dir, provider=provider, sleeps=sleeps)
 

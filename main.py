@@ -14,7 +14,7 @@ import json
 import sys
 
 from config import RunConfig, build_run_config, check_start, load_env_file
-from feedback_loop import run_agent_loop, transition
+from feedback_loop import run_agent_loop, apply_event
 from llm_provider import LLMProvider, OpenRouterProvider
 from output import OutputWriter
 from report import write_report
@@ -53,10 +53,10 @@ def start_run(config: RunConfig, state: AgentState, writer: OutputWriter,
     if start_errors:
         for error_name in start_errors:
             state.add_error("validator", error_name, error_name)
-        transition(state, "RUN_START_FAILED", writer)
-        transition(state, write_report(state, writer), writer)
+        apply_event(state, "RUN_START_FAILED", writer)
+        apply_event(state, write_report(state, writer), writer)
         return
-    transition(state, "RUN_STARTED", writer)
+    apply_event(state, "RUN_STARTED", writer)
     provider = provider or OpenRouterProvider(config.model, config.max_tokens_per_call)
     run_agent_loop(config, provider, WorkspaceReader(config.workspace), writer, state)
 
@@ -67,8 +67,8 @@ def report_crash(state: AgentState, writer: OutputWriter, crash: BaseException) 
     if state.report_status != "pending":
         return
     try:
-        transition(state, "UNKNOWN_EVENT", writer)
-        transition(state, write_report(state, writer), writer)
+        apply_event(state, "UNKNOWN_EVENT", writer)
+        apply_event(state, write_report(state, writer), writer)
     except Exception as write_error:  # the output folder itself is failing: last resort is stdout
         state.status = "stopped"
         state.add_error("validator", type(write_error).__name__, str(write_error))

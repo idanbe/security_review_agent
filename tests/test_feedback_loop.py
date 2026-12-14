@@ -3,7 +3,7 @@ import json
 
 from helpers import tool_reply
 from config import build_run_config
-from feedback_loop import next_call_estimate, transition
+from feedback_loop import next_call_estimate, apply_event
 from llm_provider import LLMError, LLMReply
 from output import OutputWriter
 from prompt import load_system_prompt
@@ -153,7 +153,7 @@ def test_prompt_version_logged_on_every_llm_call(run):
 def test_unknown_event_stops_with_fatal_error(tmp_path):
     agent_state = AgentState.new()
     agent_state.status = "running"
-    transition(agent_state, "SOMETHING_ELSE", OutputWriter(tmp_path, agent_state.run_id))
+    apply_event(agent_state, "SOMETHING_ELSE", OutputWriter(tmp_path, agent_state.run_id))
     assert (agent_state.status, agent_state.stop_reason) == ("reporting", "fatal_error")
 
 
@@ -161,8 +161,8 @@ def test_first_stop_reason_is_kept(tmp_path):
     agent_state = AgentState.new()
     agent_state.status = "running"
     writer = OutputWriter(tmp_path, agent_state.run_id)
-    transition(agent_state, "BUDGET_EXHAUSTED", writer)
-    transition(agent_state, "UNKNOWN_EVENT", writer)
+    apply_event(agent_state, "BUDGET_EXHAUSTED", writer)
+    apply_event(agent_state, "UNKNOWN_EVENT", writer)
     assert agent_state.stop_reason == "budget"
 
 
