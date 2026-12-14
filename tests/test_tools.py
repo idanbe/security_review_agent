@@ -89,3 +89,14 @@ def test_citation_must_name_the_file_actually_read(state, reader):
     assert pre_tool_guardrail(state, observation_on("link/../secret.py"), reader)["allow"] is True
     run_tool("record_observation", observation_on("link/../secret.py")["args"], state, reader, "tool-3")
     assert state.observations[-1]["path"] == "deep/secret.py"
+
+
+def test_recorded_finding_resets_invalid_count(state, reader):
+    """§6: the limit counts invalid outputs *in a row*, so any accepted tool call breaks the row."""
+    state.llm_invalid_output_count = 2
+    assert run_tool("record_observation", OBSERVATION, state, reader, "tool-4")[0] == "OBSERVATION_ACCEPTED"
+    assert state.llm_invalid_output_count == 0
+    state.llm_invalid_output_count = 2
+    entry = {"section": "project", "summary": "s", "path": "app.py", "start_line": 1, "end_line": 3}
+    run_tool("record_attack_surface", entry, state, reader, "tool-5")
+    assert state.llm_invalid_output_count == 0

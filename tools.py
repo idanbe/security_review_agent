@@ -85,8 +85,9 @@ def run_tool(tool_name: str, args: dict, state: AgentState, reader: WorkspaceRea
         event, output = implementation(args, state, reader, call_id)
     except ToolFailed as failure:
         return "TOOL_FAILED", {"error": failure.reason}
-    if event == "TOOL_SUCCEEDED":
-        state.llm_invalid_output_count = 0  # §7 TOOL_SUCCEEDED
+    # §6 counts invalid outputs *in a row*: any accepted tool call breaks the row.
+    # (Ruling on §6 vs §7: §7 names only TOOL_SUCCEEDED; the user chose "in a row".)
+    state.llm_invalid_output_count = 0
     return event, output
 
 
