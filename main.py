@@ -25,7 +25,17 @@ from workspace import WorkspaceReader
 EXIT_FINISHED = 0       # the agent finished its review and the report is written
 EXIT_NO_REPORT = 1      # no report file could be written
 EXIT_STOPPED_EARLY = 2  # a report is written, but the run stopped on a limit or a failure
-FINISHED_STOP_REASONS = ("agent_finished", "observation_cap")
+
+# Terminal state map: how each stop_reason ends the process, once the report is written.
+TERMINAL_EXIT_CODES = {
+    "agent_finished": EXIT_FINISHED,           # the agent asked for the report
+    "observation_cap": EXIT_FINISHED,          # the report holds the maximum number of findings
+    "budget": EXIT_STOPPED_EARLY,              # the next LLM call would pass --budget
+    "iteration_limit": EXIT_STOPPED_EARLY,     # out of LLM calls
+    "llm_failed": EXIT_STOPPED_EARLY,          # the model API failed for good (bad key, retries used up)
+    "llm_invalid_output_limit": EXIT_STOPPED_EARLY,  # too many invalid tool calls in a row
+    "fatal_error": EXIT_STOPPED_EARLY,         # the run could not start, or crashed
+}
 
 
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -87,7 +97,7 @@ def print_error_without_report(state: AgentState, code: str, reason: str) -> int
 def exit_code(state: AgentState) -> int:
     if state.report_status != "written":
         return EXIT_NO_REPORT
-    return EXIT_FINISHED if state.stop_reason in FINISHED_STOP_REASONS else EXIT_STOPPED_EARLY
+    return TERMINAL_EXIT_CODES.get(state.stop_reason, EXIT_STOPPED_EARLY)
 
 
 def main(argv: list[str] | None = None, provider: LLMProvider | None = None) -> int:

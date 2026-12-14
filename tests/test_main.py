@@ -90,3 +90,12 @@ def test_cli_loads_env_file_next_to_the_code(tmp_path, monkeypatch):
     monkeypatch.setattr("config.ENV_FILE", env_file)
     monkeypatch.setattr(main_module, "main", lambda: 0 if os.environ.get("OPENROUTER_MODEL") == "vendor/from-env-file" else 99)
     assert main_module.run_cli() == 0
+
+
+def test_every_stop_reason_has_an_exit_code():
+    from main import TERMINAL_EXIT_CODES
+    from state import STOP_REASONS
+    assert set(TERMINAL_EXIT_CODES) == set(STOP_REASONS)
+    assert {TERMINAL_EXIT_CODES[reason] for reason in ("agent_finished", "observation_cap")} == {0}
+    assert all(TERMINAL_EXIT_CODES[reason] == 2 for reason in STOP_REASONS
+               if reason not in ("agent_finished", "observation_cap"))
