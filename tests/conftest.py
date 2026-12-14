@@ -60,3 +60,10 @@ def run(ws, tmp_path):
         return SimpleNamespace(state=agent_state, out=out_dir, provider=provider, sleeps=sleeps)
 
     return run_script
+
+
+@pytest.fixture(autouse=True)
+def no_model_settings_from_shell(monkeypatch):
+    """Tests use the free default model, whatever OPENROUTER_* the developer's shell exports."""
+    for name in ("OPENROUTER_MODEL", "OPENROUTER_PRICE_INPUT_PER_1K", "OPENROUTER_PRICE_OUTPUT_PER_1K"):
+        monkeypatch.delenv(name, raising=False)

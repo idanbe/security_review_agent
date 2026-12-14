@@ -21,7 +21,7 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from config import LLM_TIMEOUT_S, MAX_TOKENS_PER_CALL, MODEL
+from config import DEFAULT_MODEL, LLM_TIMEOUT_S, MAX_TOKENS_PER_CALL
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 
@@ -57,7 +57,7 @@ class LLMProvider(Protocol):
 
 
 class OpenRouterProvider:
-    def __init__(self, model: str = MODEL, max_tokens: int = MAX_TOKENS_PER_CALL,
+    def __init__(self, model: str = DEFAULT_MODEL, max_tokens: int = MAX_TOKENS_PER_CALL,
                  timeout_s: int = LLM_TIMEOUT_S):
         self.model = model
         self.max_tokens = max_tokens

@@ -1,7 +1,12 @@
 """
 Run configuration: the model, the limits and the paths for one run.
 
-RunConfig is read-only and built once at start from the CLI and these constants.
+RunConfig is read-only and built once at start from the CLI, the environment (.env) and these constants.
+
+Environment:
+  OPENROUTER_MODEL                 model id, default DEFAULT_MODEL (a free model)
+  OPENROUTER_PRICE_INPUT_PER_1K    USD per 1,000 input tokens, default 0
+  OPENROUTER_PRICE_OUTPUT_PER_1K   USD per 1,000 output tokens, default 0
 
 Run: uv run config.py
 """
@@ -11,8 +16,8 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-MODEL = "z-ai/glm-5.3:free"
-PRICE_PER_1K_TOKENS = {"input": 0.0, "output": 0.0}  # free model; the budget gate still runs
+DEFAULT_MODEL = "z-ai/glm-5.3:free"
+FREE_MODEL_SUFFIX = ":free"
 
 MAX_ITERATIONS = 40
 MAX_LLM_RETRIES = 4
@@ -38,6 +43,14 @@ class RunConfig:
     price_per_1k_tokens: dict[str, float]
 
 
+def price_from_env(name: str) -> float:
+    """A price from the environment; NaN when it isn't a number, so check_start refuses the run."""
+    try:
+        return float(os.environ.get(name) or "0")  # unset or empty = 0
+    except ValueError:
+        return math.nan
+
+
 def build_run_config(workspace: str, out_path: str, budget_usd: float) -> RunConfig:
     return RunConfig(
         workspace=Path(workspace).resolve(),
@@ -47,8 +60,9 @@ def build_run_config(workspace: str, out_path: str, budget_usd: float) -> RunCon
         max_llm_retries=MAX_LLM_RETRIES,
         max_llm_invalid_outputs=MAX_LLM_INVALID_OUTPUTS,
         max_tokens_per_call=MAX_TOKENS_PER_CALL,
-        model=MODEL,
-        price_per_1k_tokens=dict(PRICE_PER_1K_TOKENS),
+        model=os.environ.get("OPENROUTER_MODEL") or DEFAULT_MODEL,
+        price_per_1k_tokens={"input": price_from_env("OPENROUTER_PRICE_INPUT_PER_1K"),
+                             "output": price_from_env("OPENROUTER_PRICE_OUTPUT_PER_1K")},
     )
 
 
@@ -69,8 +83,13 @@ def check_start(config: RunConfig) -> list[str]:
               config.max_llm_invalid_outputs, config.max_tokens_per_call)
     if any(limit <= 0 for limit in limits):
         errors.append("limits_not_positive")
-    if any(price < 0 for price in config.price_per_1k_tokens.values()):
+    prices = config.price_per_1k_tokens.values()
+    if not all(math.isfinite(price) for price in prices):
+        errors.append("price_not_a_number")
+    elif any(price < 0 for price in prices):
         errors.append("price_negative")
+    elif not config.model.endswith(FREE_MODEL_SUFFIX) and not any(prices):
+        errors.append("price_missing_for_paid_model")  # a zero price would make the budget meaningless
     return errors
 
 
