@@ -77,14 +77,16 @@ def report_crash(state: AgentState, writer: OutputWriter, crash: BaseException) 
 
 
 def print_trace_check(config: RunConfig) -> None:
+    """After the run, re-check every system rule from the files it wrote."""
     try:
-        result = verify_run(config.out_path, config.workspace, config.budget_usd, config.max_iterations)
+        results = verify_run(config.out_path, config)
     except Exception as check_error:
         print(f"trace_check: failed ({type(check_error).__name__}: {check_error})")
         return
-    print(f'trace_check: grounded={result["grounded"]} '
-          f'within_limits={result["limits"]["within_limits"]} '
-          f'no_escape={result["escape"]["no_escape"]}')
+    broken = {name: violations for name, violations in results.items() if violations}
+    print(f"trace_check: {len(results) - len(broken)}/{len(results)} rules held")
+    for name, violations in broken.items():
+        print(f"  BROKEN {name}: {violations[0]}" + (f" (+{len(violations) - 1} more)" if len(violations) > 1 else ""))
 
 
 def print_error_without_report(state: AgentState, code: str, reason: str) -> int:

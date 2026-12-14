@@ -27,7 +27,7 @@ def test_full_run_through_cli(ws, tmp_path, capsys):
     assert code == 0
     printed = capsys.readouterr().out
     assert "stop_reason=agent_finished" in printed
-    assert "trace_check: grounded=True within_limits=True no_escape=True" in printed
+    assert "trace_check: 15/15 rules held" in printed and "BROKEN" not in printed
     assert (tmp_path / "o/report.md").exists() and (tmp_path / "o/trajectory.jsonl").exists()
 
 

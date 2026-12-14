@@ -8,7 +8,7 @@ from llm_provider import LLMError, LLMReply
 from output import OutputWriter
 from prompt import load_system_prompt
 from state import SECTIONS, AgentState
-from trace_verification import check_grounded, load_trajectory
+from trace_verification import load_trajectory, verify_run
 
 FULL_REVIEW = [
     tool_reply("list_dir", path="."),
@@ -33,7 +33,7 @@ def test_happy_path(run):
     report = json.loads((result.out / "report.json").read_text())
     assert report["observations"][0]["read_id"] == "tool-2"
     assert (result.out / "report.md").exists()
-    assert check_grounded(report, load_trajectory(result.out)) == {"grounded": True, "violations": []}
+    assert all(not violations for violations in verify_run(result.out, result.config).values())
 
 
 def test_budget_hard_stop(run):

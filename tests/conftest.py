@@ -57,7 +57,7 @@ def run(ws, tmp_path):
         sleeps = []
         apply_event(agent_state, "RUN_STARTED", writer)
         run_agent_loop(config, provider, WorkspaceReader(ws), writer, agent_state, sleep=sleeps.append)
-        return SimpleNamespace(state=agent_state, out=out_dir, provider=provider, sleeps=sleeps)
+        return SimpleNamespace(state=agent_state, out=out_dir, provider=provider, sleeps=sleeps, config=config)
 
     return run_script
 
