@@ -1,5 +1,5 @@
 """
-Tool Execution (§8 tool actions)
+Tool Execution
 
 Reached ONLY after pre_tool_guardrail() allowed the call.
 Each tool does one job and returns (event, raw_output). The raw output then goes through
@@ -60,7 +60,7 @@ def record_observation(args: dict, state: AgentState, reader: WorkspaceReader, c
     })
     output = {"ok": True, "observations": len(state.observations), "empty_sections": state.empty_sections()}
     if len(state.observations) >= MAX_OBSERVATIONS and not state.empty_sections():
-        return "OBSERVATION_CAP_REACHED", output  # Rule 5
+        return "OBSERVATION_CAP_REACHED", output  # the 5th finding ends the run: the report is full
     return "OBSERVATION_ACCEPTED", output
 
 
@@ -85,8 +85,8 @@ def run_tool(tool_name: str, args: dict, state: AgentState, reader: WorkspaceRea
         event, output = implementation(args, state, reader, call_id)
     except ToolFailed as failure:
         return "TOOL_FAILED", {"error": failure.reason}
-    # §6 counts invalid outputs *in a row*: any accepted tool call breaks the row.
-    # (Ruling on §6 vs §7: §7 names only TOOL_SUCCEEDED; the user chose "in a row".)
+    # The invalid-output limit counts mistakes *in a row*: any accepted tool call breaks the row.
+    # A TOOL_FAILED returned above leaves the count alone: it is not the LLM's mistake.
     state.llm_invalid_output_count = 0
     return event, output
 

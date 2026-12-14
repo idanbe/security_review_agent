@@ -1,7 +1,7 @@
 """
-main.py - CLI and start_run (§8 start_run, Decision 1)
+main.py - CLI and start_run
 
-Every exit path ends with a report (§3 "No report"): a failed start check writes an
+Every exit path ends with a report, because a run without one is a failure: a failed start check writes an
 error report, and any crash or Ctrl-C becomes UNKNOWN_EVENT -> fatal_error -> report.
 
 Exit codes: 0 review finished, 2 report written but the run stopped early, 1 no report.
@@ -94,7 +94,7 @@ def main(argv: list[str] | None = None, provider: LLMProvider | None = None) -> 
     args = parse_args(argv)
     config = build_run_config(args.workspace, args.out, args.budget)
     state = AgentState.new()
-    # Checked before anything is created: the workspace is never written to (Rule 3).
+    # Checked before anything is created: the reviewed repository is read-only, even for our own output.
     if config.out_path.is_relative_to(config.workspace):
         return print_error_without_report(state, "out_inside_workspace", str(config.out_path))
     try:

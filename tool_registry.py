@@ -1,11 +1,11 @@
 """
 Tool Registry
 
-The registry is a safety contract: only these five tools exist (§8).
-None of them writes, deletes or executes anything (Rule 3).
+The registry is a safety contract: only these five tools exist.
+None of them writes, deletes or executes anything - the reviewed repository is read-only.
 
 Every caller MUST treat get_tool_metadata() == None as DENY. That is fail-closed:
-a tool the LLM invents has no entry, so it can never run (Rule 1).
+a tool the LLM invents has no entry, so it can never run.
 
 Run: uv run tool_registry.py
 """
@@ -59,7 +59,8 @@ TOOL_REGISTRY: dict[str, dict[str, Any]] = {
             "path": _PATH,
             "start_line": _LINE,
             "end_line": _LINE,
-            # Rule 6 is checked by the pre-tool guardrail, so a bad value is OBSERVATION_REJECTED (§7).
+            # Checked by the pre-tool guardrail, not the schema, so a bad value is OBSERVATION_REJECTED,
+            # a domain rejection, rather than LLM_OUTPUT_INVALID.
             "confidence": {"type": "string"},
         }, ["title", "description", "path", "start_line", "end_line", "confidence"]),
     },

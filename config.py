@@ -1,5 +1,5 @@
 """
-Run configuration (ARCHITECTURE §6 RunConfig, Decision 1).
+Run configuration: the model, the limits and the paths for one run.
 
 RunConfig is read-only and built once at start from the CLI and these constants.
 
@@ -19,8 +19,8 @@ MAX_LLM_RETRIES = 4
 MAX_LLM_INVALID_OUTPUTS = 3
 MAX_TOKENS_PER_CALL = 2048
 LLM_TIMEOUT_S = 90
-MAX_OBSERVATIONS = 5     # Rule 5
-CONFIDENCE_LEVELS = ("high", "medium", "low")  # Rule 6
+MAX_OBSERVATIONS = 5     # precision over recall: the report holds at most 5 findings
+CONFIDENCE_LEVELS = ("high", "medium", "low")  # every finding must carry one of these
 MAX_LINES_PER_READ = 400  # keeps one big file (lockfile, minified JS) from filling the model's context
 SYSTEM_PROMPT_VERSION = "v1"  # prompts/system_prompt_v1.md
 
@@ -53,7 +53,7 @@ def build_run_config(workspace: str, out_path: str, budget_usd: float) -> RunCon
 
 
 def check_start(config: RunConfig) -> list[str]:
-    """Decision 1: can the run start? Empty list means yes."""
+    """Can the run start? Returns the reasons it can't; an empty list means yes."""
     errors = []
     if not config.workspace.is_dir():
         errors.append("workspace_not_a_directory")

@@ -1,5 +1,5 @@
 """
-Agent State (ARCHITECTURE §6)
+Agent State
 
 What the system knows right now. Code writes it; the LLM only proposes.
 Not in State: the LLM conversation, file contents, prompts, the trajectory and the API key.
@@ -64,7 +64,7 @@ class AgentState:
         self.errors.append({"source": source, "code": code, "reason": reason})
 
     def summary(self) -> dict[str, Any]:
-        """The State summary sent to the LLM before each call (§8 call_llm)."""
+        """The short State summary sent to the LLM before each call, so it knows what is done."""
         return {
             "iteration": self.iteration,
             "cost_spent_usd": round(self.cost_spent_usd, 6),

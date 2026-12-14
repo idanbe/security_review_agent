@@ -1,13 +1,13 @@
 """
-Pre-Tool Guardrail - Decisions 4, 6 and 7
+Pre-Tool Guardrail
 
 The LLM proposes a tool call; this guardrail decides whether it runs. Check order:
-  1. exists in registry        (Rule 1)
-  2. schema validation         (Rule 1)
-  3. paths inside workspace    (Rule 2)
-  4. attack surface grounding  (Rule 4)
-  5. observation cap, confidence, grounding (Rules 5, 6, 4)
-  6. report only when every section is done (Rule 11)
+  1. exists in registry        - an invented tool never runs
+  2. schema validation         - arguments match the tool's JSON schema exactly
+  3. paths inside workspace    - no absolute path, `..` escape or symlink pointing out
+  4. attack surface grounding  - an entry cites lines the agent actually read
+  5. observation rules         - at most 5, a valid confidence, cited lines actually read
+  6. report readiness          - every attack surface section is filled or marked not found
 
 Every block returns the event to emit and the reason to send back to the LLM.
 
@@ -61,7 +61,7 @@ def find_denied_path(args: dict, reader: WorkspaceReader) -> str | None:
 
 
 def is_grounded(state: AgentState, args: dict, reader: WorkspaceReader) -> bool:
-    """The cited lines sit inside a range the agent actually read (Rule 4)."""
+    """The cited lines sit inside a range the agent actually read: no claim without evidence."""
     real_path = reader.canonical(args["path"])
     return state.find_read(real_path, args["start_line"], args["end_line"]) is not None
 
@@ -107,8 +107,8 @@ def check_observation(state: AgentState, args: dict, reader: WorkspaceReader) ->
 
 
 def check_report_ready(state: AgentState) -> Decision | None:
-    # Rule 11 allows a report with empty sections only when the budget is gone. The loop stops
-    # before an LLM call it can't afford, so a request_report always arrives with budget left.
+    # A report with empty sections is allowed only when the budget is gone. The loop stops before
+    # an LLM call it can't afford, so a request_report always arrives with budget left.
     empty_sections = state.empty_sections()
     if empty_sections:
         return _decision(False, f"empty_sections: {empty_sections}", "REPORT_REJECTED")

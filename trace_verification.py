@@ -1,5 +1,5 @@
 """
-Trace Verification - post-hoc checks of the §2 Success Metrics
+Trace Verification - after-the-run checks that every claim is grounded and every limit held
 
 Reads a finished run's report.json and trajectory.jsonl and checks invariants that
 the loop already enforces. A second, independent look: it trusts nothing in State.

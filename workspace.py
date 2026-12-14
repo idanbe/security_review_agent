@@ -1,8 +1,8 @@
 """
-WorkspaceReader - the only door to the repository (ARCHITECTURE §8 External systems)
+WorkspaceReader - the only door to the repository
 
-List and read only. There is no write, delete or run method (Rule 3).
-Every path goes through resolve() (Rule 2), and symlinks are never followed (§8).
+List and read only. There is no write, delete or run method: the repository is never changed.
+Every path goes through resolve(), which keeps it inside the repository, and symlinks are never followed.
 
 Run: uv run workspace.py
 """
@@ -39,7 +39,7 @@ class WorkspaceReader:
         self.max_lines_per_read = max_lines_per_read
 
     def resolve(self, relative_path: str) -> Path:
-        """Rule 2: deny absolute paths, `..` escapes and symlinks pointing out."""
+        """Deny absolute paths, `..` escapes and symlinks pointing out of the repository."""
         if not isinstance(relative_path, str) or relative_path == "" or "\x00" in relative_path:
             raise PathDenied("invalid_path")
         if os.path.isabs(relative_path) or relative_path.startswith("~"):

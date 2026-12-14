@@ -1,10 +1,10 @@
 """
-Report - Decision 10, §8 write_report
+Report - builds, validates and writes report.json and report.md
 
 report.json is the source of truth and must pass report.schema.json.
 report.md is a pure rendering of that JSON, so it can't say anything the JSON doesn't.
-Rule 12: only a run in `reporting` can write a report.
-Rule 13: no report.md when report.json fails the schema.
+Only a run in status `reporting` can write a report.
+No report.md is written when report.json fails the schema, so the two never disagree.
 
 Run: uv run report.py
 """
@@ -87,7 +87,7 @@ def render_markdown(report: dict[str, Any]) -> str:
 def write_report(state: AgentState, writer: OutputWriter) -> str:
     """Returns REPORT_WRITTEN or REPORT_WRITE_FAILED. Never raises on write problems."""
     if state.status != "reporting":
-        raise RuntimeError(f"write_report called in status {state.status!r} (Rule 12)")
+        raise RuntimeError(f"write_report called in status {state.status!r}; only `reporting` may write")
     report = build_report(state)
     schema_errors = validate_report(report)
     if schema_errors:

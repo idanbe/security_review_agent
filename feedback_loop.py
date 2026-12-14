@@ -1,18 +1,18 @@
 """
-Feedback Loop - the one place that runs the agent (§8, §9)
+Feedback Loop - the one place that runs the agent
 
     RUN -> (PLAN -> ACT -> OBSERVE)* -> DONE
 
-  PLAN     check budget and iterations, then the LLM proposes one tool call
-           (Decisions 2, 3; Rules 7, 8)
+  PLAN     stop if the next LLM call would pass the budget or the iteration limit,
+           otherwise the LLM proposes exactly one tool call
   ACT      pre-tool guardrail -> tool -> post-tool guardrail
-           (Decisions 4, 6, 7; Rule 15)
-  OBSERVE  update State, log the step, send the result or the rejection back to the LLM
-           (Decision 9; Rules 10, 14)
-  DONE     write the report (§8 write_report)
+           (file content reaches the LLM only as data, never as instructions)
+  OBSERVE  update State, log the step, and send the result - or the reason it was
+           rejected - back to the LLM so it can correct its next call
+  DONE     write the report
 
-The loop stops for exactly one stop_reason. State moves only through transition() (Rule 12),
-and every step is logged before the next one runs (Rule 14).
+The loop stops for exactly one stop_reason. State.status changes only inside transition(),
+and every step is on disk before the next one runs, so a crash never loses a step.
 The loop knows no tool by name. Adding a tool = a tool_registry entry + an implementation in
 tools.py + its REQUIRED_KEYS in post_tool_guardrail.py.
 
@@ -37,7 +37,7 @@ from tool_registry import openai_tools
 from tools import run_tool
 from workspace import WorkspaceReader
 
-# §9 Transition Table: (status, event) -> (next status, stop_reason)
+# Every allowed (status, event) pair -> (next status, stop_reason). Anything else is a fatal error.
 TRANSITIONS: dict[tuple[str, str], tuple[str, str | None]] = {
     ("idle", "RUN_STARTED"): ("running", None),
     ("idle", "RUN_START_FAILED"): ("reporting", "fatal_error"),
@@ -63,7 +63,8 @@ TOOLS = openai_tools()
 
 @dataclass
 class AgentRun:
-    """Everything one run needs. The conversation lives here, not in State (§6)."""
+    """Everything one run needs. The conversation lives here, not in State: State holds only
+    what the system knows, never prompts or file contents."""
     config: RunConfig
     provider: LLMProvider
     reader: WorkspaceReader
@@ -118,7 +119,8 @@ def transition(state: AgentState, event: str, writer: OutputWriter) -> None:
 # --- PLAN: limits, then the LLM proposes -----------------------------------------------------------------
 
 def next_call_estimate(messages: list[dict], config: RunConfig, tools: list[dict]) -> float:
-    """§6: (input_tokens × price.input + max_tokens_per_call × price.output) / 1000.
+    """Worst-case cost of the next LLM call, in USD:
+    (input_tokens × price.input + max_tokens_per_call × price.output) / 1000.
 
     input_tokens counts the whole request: messages and the tools payload.
     """
@@ -129,7 +131,7 @@ def next_call_estimate(messages: list[dict], config: RunConfig, tools: list[dict
 
 
 def limit_reached_event(run: AgentRun, messages: list[dict]) -> str | None:
-    """Decision 2: is there budget and iterations for another LLM call?"""
+    """Is there budget and an iteration left for another LLM call? Returns the stop event, or None."""
     if run.state.iteration >= run.config.max_iterations:
         return "ITERATION_LIMIT_REACHED"
     if run.state.cost_spent_usd + next_call_estimate(messages, run.config, TOOLS) > run.config.budget_usd:
@@ -172,7 +174,8 @@ def call_llm(run: AgentRun, messages: list[dict], llm_call_id: str) -> LLMReply 
 
 
 def handle_llm_error(run: AgentRun, error: LLMError, llm_call_id: str, inputs: dict, started: float) -> None:
-    """Decision 8: retry a temporary error with exponential backoff, otherwise stop."""
+    """Retry a temporary error (rate limit, server error, timeout) with exponential backoff;
+    a permanent one (bad key, bad request) or too many retries stops the run."""
     state = run.state
     state.add_error("llm", error.status if error.status is not None else "timeout", error.message)
     should_retry = error.temporary and state.llm_retry_count < run.config.max_llm_retries
@@ -291,7 +294,8 @@ def record_outcome(run: AgentRun, outcome: ToolOutcome, tool_name: str | None) -
 
 
 def send_feedback(conversation: list[dict], reply: LLMReply, args_are_valid: bool, output: dict) -> None:
-    """Send the tool output, or the validator error, back to the LLM (Rule 10)."""
+    """Send the tool output, or the reason the call was rejected, back to the LLM, so a mistake
+    is corrected on the next call instead of repeated."""
     if reply.tool_call_id and reply.tool_name:
         conversation.append({"role": "assistant", "content": reply.content or "", "tool_calls": [{
             "id": reply.tool_call_id, "type": "function",
@@ -327,7 +331,7 @@ def run_agent_loop(config: RunConfig, provider: LLMProvider, reader: WorkspaceRe
 
 
 def write_final_report(run: AgentRun) -> None:
-    """DONE: every run that reached `reporting` ends with a report (§3 "No report")."""
+    """DONE: every run that reached `reporting` ends with a report - a run without one is a failure."""
     if run.state.status == "reporting":
         transition(run.state, write_report(run.state, run.writer), run.writer)
 

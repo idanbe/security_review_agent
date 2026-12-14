@@ -1,5 +1,5 @@
 """
-LLM Provider adapter (§8 External systems, Decision 8)
+LLM Provider adapter - the only code that talks to the model
 
 The loop knows exactly one method:
 
@@ -47,7 +47,8 @@ class LLMError(Exception):
 
     @property
     def temporary(self) -> bool:
-        """Decision 8: 429, 5xx or timeout = temporary; 400, 401, 404 = permanent."""
+        """429, 408, 5xx or a network error = temporary (worth a retry); anything else, such as
+        400, 401 or 404, = permanent (a retry would fail the same way)."""
         return self.status is None or self.status in (408, 429) or self.status >= 500
 
 

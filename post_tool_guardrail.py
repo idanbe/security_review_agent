@@ -1,5 +1,5 @@
 """
-Post-Tool Guardrail - Rule 15: file content is data, never instructions
+Post-Tool Guardrail - file content is data, never instructions
 
 Runs on every tool result before it enters the LLM context. Check order:
   1. tool errors          -> admit as they are (the LLM needs the reason)

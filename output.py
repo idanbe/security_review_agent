@@ -1,8 +1,8 @@
 """
-OutputWriter - the output folder adapter (§8 External systems, §8 log_step)
+OutputWriter - the only code that writes to the output folder
 
 Appends one record per step to trajectory.jsonl and writes reports atomically.
-Rule 14: log_step fsyncs before returning, so a step is on disk before the next one runs.
+log_step fsyncs before returning, so a step is on disk before the next one runs and a crash loses nothing.
 
 Run: uv run output.py
 """

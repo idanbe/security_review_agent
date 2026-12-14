@@ -92,7 +92,7 @@ def test_citation_must_name_the_file_actually_read(state, reader):
 
 
 def test_recorded_finding_resets_invalid_count(state, reader):
-    """§6: the limit counts invalid outputs *in a row*, so any accepted tool call breaks the row."""
+    """The limit counts invalid outputs *in a row*, so any accepted tool call breaks the row."""
     state.llm_invalid_output_count = 2
     assert run_tool("record_observation", OBSERVATION, state, reader, "tool-4")[0] == "OBSERVATION_ACCEPTED"
     assert state.llm_invalid_output_count == 0
