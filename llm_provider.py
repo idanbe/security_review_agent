@@ -10,7 +10,7 @@ method that returns an LLMReply and raises LLMError(status) on failure. The loop
 
 The API key lives only here: read from OPENROUTER_API_KEY, never logged, never in State.
 
-Run: uv run --env-file .env llm_provider.py
+Run: uv run llm_provider.py
 """
 
 import http.client
@@ -131,9 +131,11 @@ class ScriptedProvider:
 
 
 if __name__ == "__main__":
+    from config import build_run_config, load_env_file
     from tool_registry import openai_tools
 
-    provider = OpenRouterProvider()
+    load_env_file()
+    provider = OpenRouterProvider(build_run_config(".", "../out", 0.0).model)
     try:
         print(provider.complete([{"role": "user", "content": "List the root directory."}], openai_tools()))
     except LLMError as error:

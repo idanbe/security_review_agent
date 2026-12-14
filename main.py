@@ -6,14 +6,14 @@ error report, and any crash or Ctrl-C becomes UNKNOWN_EVENT -> fatal_error -> re
 
 Exit codes: 0 review finished, 2 report written but the run stopped early, 1 no report.
 
-Run: uv run --env-file .env main.py --workspace /path/to/repo --out /path/outside/repo --budget 0.10
+Run: uv run main.py --workspace /path/to/repo --out /path/outside/repo --budget 0.10
 """
 
 import argparse
 import json
 import sys
 
-from config import RunConfig, build_run_config, check_start
+from config import RunConfig, build_run_config, check_start, load_env_file
 from feedback_loop import run_agent_loop, transition
 from llm_provider import LLMProvider, OpenRouterProvider
 from output import OutputWriter
@@ -114,5 +114,11 @@ def main(argv: list[str] | None = None, provider: LLMProvider | None = None) -> 
     return exit_code(state)
 
 
+def run_cli() -> int:
+    """The command-line entry point: settings and the API key come from .env."""
+    load_env_file()
+    return main()
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(run_cli())

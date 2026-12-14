@@ -1,7 +1,8 @@
 """
 Run configuration: the model, the limits and the paths for one run.
 
-RunConfig is read-only and built once at start from the CLI, the environment (.env) and these constants.
+RunConfig is read-only and built once at start from the CLI, the environment and these constants.
+Entry points call load_env_file() first, so the .env file next to the code fills the environment.
 
 Environment:
   OPENROUTER_MODEL                 model id, default DEFAULT_MODEL (a free model)
@@ -15,6 +16,10 @@ import math
 import os
 from dataclasses import dataclass
 from pathlib import Path
+
+from dotenv import load_dotenv
+
+ENV_FILE = Path(__file__).parent / ".env"  # found from any working directory
 
 DEFAULT_MODEL = "z-ai/glm-5.3:free"
 FREE_MODEL_SUFFIX = ":free"
@@ -41,6 +46,14 @@ class RunConfig:
     max_tokens_per_call: int
     model: str
     price_per_1k_tokens: dict[str, float]
+
+
+def load_env_file() -> None:
+    """Load .env into the environment; its values win over the shell's.
+
+    Only entry points call this, so importing a module (as the tests do) never reads secrets.
+    """
+    load_dotenv(ENV_FILE, override=True)
 
 
 def price_from_env(name: str) -> float:

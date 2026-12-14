@@ -79,3 +79,14 @@ def test_failed_run_has_non_zero_exit_code(ws, tmp_path):
     from llm_provider import LLMError
     assert main(cli_args(tmp_path / "nope", tmp_path / "o"), provider=ScriptedProvider([])) == 2
     assert main(cli_args(ws, tmp_path / "o2"), provider=ScriptedProvider([LLMError(401, "bad key")])) == 2
+
+
+def test_cli_loads_env_file_next_to_the_code(tmp_path, monkeypatch):
+    import os
+
+    import main as main_module
+    env_file = tmp_path / ".env"
+    env_file.write_text("OPENROUTER_MODEL=vendor/from-env-file\n")
+    monkeypatch.setattr("config.ENV_FILE", env_file)
+    monkeypatch.setattr(main_module, "main", lambda: 0 if os.environ.get("OPENROUTER_MODEL") == "vendor/from-env-file" else 99)
+    assert main_module.run_cli() == 0

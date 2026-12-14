@@ -16,7 +16,7 @@ and every step is on disk before the next one runs, so a crash never loses a ste
 The loop knows no tool by name. Adding a tool = a tool_registry entry + an implementation in
 tools.py + its REQUIRED_KEYS in post_tool_guardrail.py.
 
-Run: uv run --env-file .env feedback_loop.py --workspace <repo> --out <dir> --budget 0.05  (same as main.py)
+Run: uv run feedback_loop.py --workspace <repo> --out <dir> --budget 0.05  (same as main.py)
 """
 
 import itertools
@@ -343,6 +343,6 @@ def elapsed_ms(started: float) -> int:
 if __name__ == "__main__":
     import sys
 
-    from main import main  # main.py owns the start checks, crash handling and exit codes
+    from main import run_cli  # main.py owns .env loading, start checks, crash handling and exit codes
 
-    sys.exit(main())
+    sys.exit(run_cli())
