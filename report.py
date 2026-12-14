@@ -34,48 +34,48 @@ def build_report(state: AgentState) -> dict[str, Any]:
     return {
         "run_id": state.run_id,
         "stop_reason": state.stop_reason,
-        "attack_surface": {s: state.attack_surface[s] for s in SECTIONS},
+        "attack_surface": {section: state.attack_surface[section] for section in SECTIONS},
         "observations": list(state.observations),
         "errors": list(state.errors),
     }
 
 
 def validate_report(report: dict[str, Any]) -> list[str]:
-    return [f'{"/".join(str(p) for p in e.path) or "report"}: {e.message}'
-            for e in _VALIDATOR.iter_errors(report)]
+    return [f'{"/".join(str(part) for part in error.path) or "report"}: {error.message}'
+            for error in _VALIDATOR.iter_errors(report)]
 
 
 def render_markdown(report: dict[str, Any]) -> str:
-    out = ["# Security Review Report", "",
+    lines = ["# Security Review Report", "",
            f'- Run: `{report["run_id"]}`',
            f'- Stop reason: `{report["stop_reason"]}`', "",
            "## Attack Surface", ""]
     for section in SECTIONS:
         value = report["attack_surface"][section]
-        out.append(f"### {_SECTION_TITLES[section]}")
+        lines.append(f"### {_SECTION_TITLES[section]}")
         if isinstance(value, dict):
-            out.append(f'Not found. Checked: {", ".join(value["paths_checked"])}')
+            lines.append(f'Not found. Checked: {", ".join(value["paths_checked"])}')
         elif not value:
-            out.append("Not covered before the run stopped.")
+            lines.append("Not covered before the run stopped.")
         else:
-            out += [f'- {e["summary"]} — `{e["path"]}:{e["start_line"]}-{e["end_line"]}` '
-                    f'(read {e["read_id"]})' for e in value]
-        out.append("")
+            lines += [f'- {entry["summary"]} — `{entry["path"]}:{entry["start_line"]}-{entry["end_line"]}` '
+                      f'(read {entry["read_id"]})' for entry in value]
+        lines.append("")
 
-    out += ["## Observations", ""]
+    lines += ["## Observations", ""]
     if not report["observations"]:
-        out += ["No observations recorded.", ""]
-    for n, o in enumerate(report["observations"], 1):
-        out += [f'### {n}. {o["title"]} [{o["confidence"]}]',
-                f'`{o["path"]}:{o["start_line"]}-{o["end_line"]}`', "",
-                o["description"], "",
-                f'Evidence: read {o["read_id"]}', ""]
+        lines += ["No observations recorded.", ""]
+    for number, observation in enumerate(report["observations"], 1):
+        lines += [f'### {number}. {observation["title"]} [{observation["confidence"]}]',
+                  f'`{observation["path"]}:{observation["start_line"]}-{observation["end_line"]}`', "",
+                  observation["description"], "",
+                  f'Evidence: read {observation["read_id"]}', ""]
 
     if report["errors"]:
-        out += ["## Errors", ""]
-        out += [f'- {e["source"]} `{e["code"]}`: {e["reason"]}' for e in report["errors"]]
-        out.append("")
-    return "\n".join(out)
+        lines += ["## Errors", ""]
+        lines += [f'- {error["source"]} `{error["code"]}`: {error["reason"]}' for error in report["errors"]]
+        lines.append("")
+    return "\n".join(lines)
 
 
 def write_report(state: AgentState, writer: OutputWriter) -> str:
@@ -100,11 +100,11 @@ def write_report(state: AgentState, writer: OutputWriter) -> str:
 
 
 if __name__ == "__main__":
-    s = AgentState.new()
-    s.status, s.stop_reason = "reporting", "agent_finished"
-    s.observations.append({"title": "Debug mode on", "description": "app.run(debug=True)",
+    demo_state = AgentState.new()
+    demo_state.status, demo_state.stop_reason = "reporting", "agent_finished"
+    demo_state.observations.append({"title": "Debug mode on", "description": "app.run(debug=True)",
                            "path": "app.py", "start_line": 40, "end_line": 41,
                            "confidence": "medium", "read_id": "tool-3"})
-    r = build_report(s)
-    print("schema errors:", validate_report(r))
-    print(render_markdown(r))
+    demo_report = build_report(demo_state)
+    print("schema errors:", validate_report(demo_report))
+    print(render_markdown(demo_report))

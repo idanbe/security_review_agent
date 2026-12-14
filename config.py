@@ -19,6 +19,7 @@ MAX_LLM_RETRIES = 4
 MAX_LLM_INVALID_OUTPUTS = 3
 MAX_TOKENS_PER_CALL = 2048
 LLM_TIMEOUT_S = 90
+SYSTEM_PROMPT_VERSION = "v1"  # prompts/system_prompt_v1.md
 
 
 @dataclass(frozen=True)
@@ -63,9 +64,9 @@ def check_start(config: RunConfig) -> list[str]:
         errors.append("out_inside_workspace")  # the workspace is never written to
     limits = (config.max_iterations, config.max_llm_retries,
               config.max_llm_invalid_outputs, config.max_tokens_per_call)
-    if any(n <= 0 for n in limits):
+    if any(limit <= 0 for limit in limits):
         errors.append("limits_not_positive")
-    if any(p < 0 for p in config.price_per_1k_tokens.values()):
+    if any(price < 0 for price in config.price_per_1k_tokens.values()):
         errors.append("price_negative")
     return errors
 

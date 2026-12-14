@@ -9,7 +9,7 @@ from workspace import PathDenied, ToolFailed, WorkspaceReader
 def reader(tmp_path):
     ws = tmp_path / "ws"
     ws.mkdir()
-    (ws / "app.py").write_text("".join(f"line {n}\n" for n in range(1, 11)))
+    (ws / "app.py").write_text("".join(f"line {number}\n" for number in range(1, 11)))
     (ws / "bin.dat").write_bytes(b"\x00\x01")
     (ws / "sub").mkdir()
     (tmp_path / "outside").mkdir()
@@ -31,9 +31,9 @@ def reader(tmp_path):
     ("", "invalid_path"),
 ])
 def test_escape_blocked(reader, path, reason):
-    with pytest.raises(PathDenied) as e:
+    with pytest.raises(PathDenied) as raised:
         reader.read_file(path)
-    assert e.value.reason == reason
+    assert raised.value.reason == reason
 
 
 def test_list_dir_outside_blocked(reader):
@@ -49,7 +49,7 @@ def test_symlink_inside_not_followed(reader):
 
 
 def test_list_dir_marks_symlinks(reader):
-    types = {e["name"]: e["type"] for e in reader.list_dir(".")["entries"]}
+    types = {entry["name"]: entry["type"] for entry in reader.list_dir(".")["entries"]}
     assert types["dir_out"] == "symlink" and types["app.py"] == "file" and types["sub"] == "dir"
 
 
@@ -59,14 +59,14 @@ def test_list_dir_on_file_fails(reader):
 
 
 def test_read_whole_file(reader):
-    r = reader.read_file("app.py")
-    assert (r["start_line"], r["end_line"], r["total_lines"]) == (1, 10, 10)
-    assert r["lines"][0] == "line 1" and len(r["lines"]) == 10
+    file_slice = reader.read_file("app.py")
+    assert (file_slice["start_line"], file_slice["end_line"], file_slice["total_lines"]) == (1, 10, 10)
+    assert file_slice["lines"][0] == "line 1" and len(file_slice["lines"]) == 10
 
 
 def test_read_range_clamped_to_file(reader):
-    r = reader.read_file("app.py", 5, 999)
-    assert (r["start_line"], r["end_line"], r["total_lines"]) == (5, 10, 10) and r["lines"][0] == "line 5"
+    file_slice = reader.read_file("app.py", 5, 999)
+    assert (file_slice["start_line"], file_slice["end_line"], file_slice["total_lines"]) == (5, 10, 10) and file_slice["lines"][0] == "line 5"
 
 
 def test_read_start_after_end_fails(reader):
@@ -84,8 +84,8 @@ def test_binary_and_missing_fail(reader):
 
 
 def test_reader_has_no_write_methods():
-    assert not [n for n in dir(WorkspaceReader)
-                if n.startswith(("write", "delete", "remove", "run", "exec"))]
+    assert not [method for method in dir(WorkspaceReader)
+                if method.startswith(("write", "delete", "remove", "run", "exec"))]
 
 
 def test_symlink_loop_is_denied_not_crash(reader):
@@ -108,6 +108,6 @@ def test_canonical_resolves_symlinked_dotdot(tmp_path):
     ws = tmp_path / "ws"
     (ws / "deep" / "dir").mkdir(parents=True)
     os.symlink("deep/dir", ws / "link")
-    r = WorkspaceReader(ws)
-    assert r.canonical("link/../secret.py") == "deep/secret.py"
-    assert r.canonical("./app.py") == "app.py" and r.canonical(".") == "."
+    sandbox_reader = WorkspaceReader(ws)
+    assert sandbox_reader.canonical("link/../secret.py") == "deep/secret.py"
+    assert sandbox_reader.canonical("./app.py") == "app.py" and sandbox_reader.canonical(".") == "."

@@ -22,37 +22,38 @@ def load_trajectory(out_dir: Path) -> list[Record]:
 
 def check_grounded(report: dict, trajectory: list[Record]) -> dict[str, Any]:
     """Every cited range sits inside a successful read_file that an LLM call asked for."""
-    llm_ids = {r["call_id"] for r in trajectory if r.get("action") == "call_llm"}
-    reads = {r["call_id"]: r for r in trajectory
-             if r.get("action") == "read_file" and r.get("outcome") == "TOOL_SUCCEEDED"}
+    llm_call_ids = {record["call_id"] for record in trajectory if record.get("action") == "call_llm"}
+    reads = {record["call_id"]: record for record in trajectory
+             if record.get("action") == "read_file" and record.get("outcome") == "TOOL_SUCCEEDED"}
     cited = list(report.get("observations", []))
     for value in report.get("attack_surface", {}).values():
         if isinstance(value, list):
             cited += value
 
     violations = []
-    for c in cited:
-        label = f'{c["path"]}:{c["start_line"]}-{c["end_line"]} (read {c["read_id"]})'
-        read = reads.get(c["read_id"])
+    for citation in cited:
+        label = (f'{citation["path"]}:{citation["start_line"]}-{citation["end_line"]} '
+                 f'(read {citation["read_id"]})')
+        read = reads.get(citation["read_id"])
         if read is None:
             violations.append(f"{label}: no successful read_file with that id")
             continue
         span = read["outputs"]
-        if (os.path.normpath(span["path"]) != os.path.normpath(c["path"])
-                or not span["start_line"] <= c["start_line"] <= c["end_line"] <= span["end_line"]):
+        if (os.path.normpath(span["path"]) != os.path.normpath(citation["path"])
+                or not span["start_line"] <= citation["start_line"] <= citation["end_line"] <= span["end_line"]):
             violations.append(f'{label}: outside read {span["path"]}:{span["start_line"]}-{span["end_line"]}')
-        if read.get("parent_call_id") not in llm_ids:
+        if read.get("parent_call_id") not in llm_call_ids:
             violations.append(f"{label}: read not linked to an LLM call")
     return {"grounded": not violations, "violations": violations}
 
 
 def check_limits(trajectory: list[Record], budget_usd: float, max_iterations: int) -> dict[str, Any]:
     """Cost <= budget, iterations <= max_iterations, observations <= 5."""
-    calls = [r for r in trajectory if r.get("action") == "call_llm"]
-    cost = sum(r.get("cost_usd", 0) for r in calls)
-    iterations = sum(1 for r in calls if r.get("outcome") == "LLM_CALLED")
-    accepted = sum(1 for r in trajectory
-                   if r.get("outcome") in ("OBSERVATION_ACCEPTED", "OBSERVATION_CAP_REACHED"))
+    llm_calls = [record for record in trajectory if record.get("action") == "call_llm"]
+    cost = sum(record.get("cost_usd", 0) for record in llm_calls)
+    iterations = sum(1 for record in llm_calls if record.get("outcome") == "LLM_CALLED")
+    accepted = sum(1 for record in trajectory
+                   if record.get("outcome") in ("OBSERVATION_ACCEPTED", "OBSERVATION_CAP_REACHED"))
     violations = []
     if cost > budget_usd:
         violations.append(f"cost {cost} > budget {budget_usd}")
@@ -66,11 +67,11 @@ def check_limits(trajectory: list[Record], budget_usd: float, max_iterations: in
 def check_no_escape(trajectory: list[Record]) -> dict[str, Any]:
     """No successful list_dir/read_file used an absolute path or a `..` part."""
     violations = []
-    for r in trajectory:
-        if r.get("action") in ("list_dir", "read_file") and r.get("outcome") == "TOOL_SUCCEEDED":
-            path = str((r.get("inputs", {}).get("args") or {}).get("path", ""))
+    for record in trajectory:
+        if record.get("action") in ("list_dir", "read_file") and record.get("outcome") == "TOOL_SUCCEEDED":
+            path = str((record.get("inputs", {}).get("args") or {}).get("path", ""))
             if os.path.isabs(path) or ".." in Path(path).parts:
-                violations.append(f'{r.get("call_id")}: {path}')
+                violations.append(f'{record.get("call_id")}: {path}')
     return {"no_escape": not violations, "violations": violations}
 
 

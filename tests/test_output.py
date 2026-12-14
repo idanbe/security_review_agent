@@ -8,12 +8,12 @@ def read_lines(path):
 
 
 def test_log_step_appends_jsonl(tmp_path):
-    w = OutputWriter(tmp_path / "o", "run1")
-    w.log_step("a", x=1)
-    w.log_step("b")
+    writer = OutputWriter(tmp_path / "o", "run1")
+    writer.log_step("a", detail=1)
+    writer.log_step("b")
     lines = read_lines(tmp_path / "o" / "trajectory.jsonl")
     assert [line["seq"] for line in lines] == [1, 2]
-    assert lines[0]["x"] == 1 and lines[0]["run_id"] == "run1" and lines[0]["action"] == "a"
+    assert lines[0]["detail"] == 1 and lines[0]["run_id"] == "run1" and lines[0]["action"] == "a"
     assert lines[0]["ts"].endswith("+00:00")
 
 
@@ -24,7 +24,7 @@ def test_new_writer_truncates_trajectory(tmp_path):
 
 
 def test_write_atomic_leaves_no_tmp(tmp_path):
-    w = OutputWriter(tmp_path, "r")
-    w.write_atomic("report.json", "{}")
+    writer = OutputWriter(tmp_path, "r")
+    writer.write_atomic("report.json", "{}")
     assert (tmp_path / "report.json").read_text() == "{}"
     assert not list(tmp_path.glob("*.tmp"))

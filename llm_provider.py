@@ -76,10 +76,10 @@ class OpenRouterProvider:
         try:
             with urllib.request.urlopen(request, timeout=self.timeout_s) as response:
                 data = json.loads(response.read())
-        except urllib.error.HTTPError as e:
-            raise LLMError(e.code, f"HTTP {e.code}") from None
-        except (OSError, http.client.HTTPException) as e:  # URLError, timeout, reset, TLS, short read
-            raise LLMError(None, f"network or timeout: {type(e).__name__}") from None
+        except urllib.error.HTTPError as http_error:
+            raise LLMError(http_error.code, f"HTTP {http_error.code}") from None
+        except (OSError, http.client.HTTPException) as network_error:  # URLError, timeout, reset, TLS, short read
+            raise LLMError(None, f"network or timeout: {type(network_error).__name__}") from None
         except json.JSONDecodeError:
             raise LLMError(502, "response is not JSON") from None
         return _parse(data)
@@ -135,5 +135,5 @@ if __name__ == "__main__":
     provider = OpenRouterProvider()
     try:
         print(provider.complete([{"role": "user", "content": "List the root directory."}], openai_tools()))
-    except LLMError as e:
-        print("LLMError:", e, "temporary:", e.temporary)
+    except LLMError as error:
+        print("LLMError:", error, "temporary:", error.temporary)

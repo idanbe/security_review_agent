@@ -27,7 +27,7 @@ class AgentState:
     cost_spent_usd: float = 0.0
     listed_dirs: list[str] = field(default_factory=list)
     reads: list[dict[str, Any]] = field(default_factory=list)
-    attack_surface: dict[str, Any] = field(default_factory=lambda: {s: [] for s in SECTIONS})
+    attack_surface: dict[str, Any] = field(default_factory=lambda: {section: [] for section in SECTIONS})
     observations: list[dict[str, Any]] = field(default_factory=list)
     pending_tool_call: dict[str, Any] | None = None
     llm_retry_count: int = 0
@@ -44,10 +44,10 @@ class AgentState:
     def find_read(self, path: str, start_line: int, end_line: int) -> str | None:
         """read_id of a read that covers path:start_line-end_line, else None."""
         path = os.path.normpath(path)
-        for r in self.reads:
-            if (os.path.normpath(r["path"]) == path
-                    and r["start_line"] <= start_line <= end_line <= r["end_line"]):
-                return r["read_id"]
+        for read in self.reads:
+            if (os.path.normpath(read["path"]) == path
+                    and read["start_line"] <= start_line <= end_line <= read["end_line"]):
+                return read["read_id"]
         return None
 
     # --- attack surface ----------------------------------------------------------
@@ -57,7 +57,7 @@ class AgentState:
         return bool(value) and (isinstance(value, list) or value.get("not_found") is True)
 
     def empty_sections(self) -> list[str]:
-        return [s for s in SECTIONS if not self.section_done(s)]
+        return [section for section in SECTIONS if not self.section_done(section)]
 
     # --- errors and views -----------------------------------------------------------
 
@@ -70,11 +70,12 @@ class AgentState:
             "iteration": self.iteration,
             "cost_spent_usd": round(self.cost_spent_usd, 6),
             "listed_dirs": self.listed_dirs,
-            "reads": [{"read_id": r["read_id"], "path": r["path"],
-                       "lines": f'{r["start_line"]}-{r["end_line"]}'} for r in self.reads],
-            "attack_surface": {s: ("done" if self.section_done(s) else "empty") for s in SECTIONS},
+            "reads": [{"read_id": read["read_id"], "path": read["path"],
+                       "lines": f'{read["start_line"]}-{read["end_line"]}'} for read in self.reads],
+            "attack_surface": {section: ("done" if self.section_done(section) else "empty")
+                               for section in SECTIONS},
             "observations": {"count": len(self.observations),
-                             "titles": [o["title"] for o in self.observations]},
+                             "titles": [observation["title"] for observation in self.observations]},
             "empty_sections": self.empty_sections(),
         }
 

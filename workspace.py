@@ -1,5 +1,5 @@
 """
-WorkspaceReader - the only door to the repository (ARCHITECTURE §8 External systems).
+WorkspaceReader - the only door to the repository (ARCHITECTURE §8 External systems)
 
 List and read only. There is no write, delete or run method (Rule 3).
 Every path goes through resolve() (Rule 2), and symlinks are never followed (§8).
@@ -11,6 +11,8 @@ import errno
 import os
 import stat
 from pathlib import Path
+
+BINARY_SNIFF_BYTES = 8192
 
 
 class PathDenied(Exception):
@@ -33,76 +35,76 @@ class WorkspaceReader:
     def __init__(self, root: Path):
         self.root = Path(root).resolve()
 
-    def resolve(self, rel: str) -> Path:
+    def resolve(self, relative_path: str) -> Path:
         """Rule 2: deny absolute paths, `..` escapes and symlinks pointing out."""
-        if not isinstance(rel, str) or rel == "" or "\x00" in rel:
+        if not isinstance(relative_path, str) or relative_path == "" or "\x00" in relative_path:
             raise PathDenied("invalid_path")
-        if os.path.isabs(rel) or rel.startswith("~"):
+        if os.path.isabs(relative_path) or relative_path.startswith("~"):
             raise PathDenied("absolute_path")
         try:
-            real = (self.root / rel).resolve()
+            real_path = (self.root / relative_path).resolve()
         except (RuntimeError, OSError, ValueError):  # symlink loop, name too long, ...
             raise PathDenied("invalid_path")
-        if not real.is_relative_to(self.root):
+        if not real_path.is_relative_to(self.root):
             raise PathDenied("outside_workspace")
-        return real
+        return real_path
 
-    def canonical(self, rel: str) -> str:
+    def canonical(self, relative_path: str) -> str:
         """The real path relative to the root: one name per file for reads, citations and checks."""
-        return str(self.resolve(rel).relative_to(self.root))
+        return str(self.resolve(relative_path).relative_to(self.root))
 
-    def list_dir(self, rel: str) -> dict:
-        self.resolve(rel)
-        path = self.root / rel
+    def list_dir(self, relative_path: str) -> dict:
+        self.resolve(relative_path)
+        directory = self.root / relative_path
         try:
-            if path.is_symlink():
+            if directory.is_symlink():
                 raise ToolFailed("symlink_not_followed")
-            if not path.exists():
+            if not directory.exists():
                 raise ToolFailed("not_found")
-            if not path.is_dir():
+            if not directory.is_dir():
                 raise ToolFailed("not_a_directory")
-            with os.scandir(path) as it:
-                entries = [{"name": e.name, "type": _entry_type(e)} for e in it]
+            with os.scandir(directory) as directory_entries:
+                entries = [{"name": entry.name, "type": _entry_type(entry)} for entry in directory_entries]
         except OSError:
             raise ToolFailed("unreadable")
-        return {"path": rel, "entries": sorted(entries, key=lambda e: e["name"])}
+        return {"path": relative_path, "entries": sorted(entries, key=lambda entry: entry["name"])}
 
-    def read_file(self, rel: str, start_line: int = 1, end_line: int | None = None) -> dict:
-        self.resolve(rel)
-        data = self._read_bytes(self.root / rel)
-        if b"\x00" in data[:8192]:
+    def read_file(self, relative_path: str, start_line: int = 1, end_line: int | None = None) -> dict:
+        self.resolve(relative_path)
+        data = _read_bytes_no_follow(self.root / relative_path)
+        if b"\x00" in data[:BINARY_SNIFF_BYTES]:
             raise ToolFailed("binary_file")
         lines = data.decode("utf-8", errors="replace").splitlines()
-        total = len(lines)
-        start = max(1, start_line)
-        end = total if end_line is None else min(end_line, total)
-        if start > end:
+        total_lines = len(lines)
+        first_line = max(1, start_line)
+        last_line = total_lines if end_line is None else min(end_line, total_lines)
+        if first_line > last_line:
             raise ToolFailed("bad_range")
-        return {"path": rel, "start_line": start, "end_line": end,
-                "total_lines": total, "lines": lines[start - 1:end]}
+        return {"path": relative_path, "start_line": first_line, "end_line": last_line,
+                "total_lines": total_lines, "lines": lines[first_line - 1:last_line]}
 
-    @staticmethod
-    def _read_bytes(path: Path) -> bytes:
-        # O_NOFOLLOW: a symlink as the last path part is refused, never followed.
-        # O_NONBLOCK: a FIFO in the repo can't hang the run.
-        # ponytail: whole file is read into memory; stream it if huge files matter.
-        try:
-            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        except FileNotFoundError:
-            raise ToolFailed("not_found")
-        except PermissionError:
-            raise ToolFailed("unreadable")
-        except OSError as e:
-            raise ToolFailed("symlink_not_followed" if e.errno == errno.ELOOP else "unreadable")
-        try:
-            if not stat.S_ISREG(os.fstat(fd).st_mode):
-                raise ToolFailed("not_a_file")
-            with os.fdopen(fd, "rb", closefd=False) as f:
-                return f.read()
-        except OSError:
-            raise ToolFailed("unreadable")
-        finally:
-            os.close(fd)
+
+def _read_bytes_no_follow(path: Path) -> bytes:
+    # O_NOFOLLOW: a symlink as the last path part is refused, never followed.
+    # O_NONBLOCK: a FIFO in the repo can't hang the run.
+    # ponytail: whole file is read into memory; stream it if huge files matter.
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        raise ToolFailed("not_found")
+    except PermissionError:
+        raise ToolFailed("unreadable")
+    except OSError as error:
+        raise ToolFailed("symlink_not_followed" if error.errno == errno.ELOOP else "unreadable")
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise ToolFailed("not_a_file")
+        with os.fdopen(descriptor, "rb", closefd=False) as file:
+            return file.read()
+    except OSError:
+        raise ToolFailed("unreadable")
+    finally:
+        os.close(descriptor)
 
 
 def _entry_type(entry: os.DirEntry) -> str:
@@ -113,10 +115,10 @@ def _entry_type(entry: os.DirEntry) -> str:
 
 if __name__ == "__main__":
     reader = WorkspaceReader(Path("."))
-    print("list_dir .        ->", [e["name"] for e in reader.list_dir(".")["entries"]][:10])
+    print("list_dir .        ->", [entry["name"] for entry in reader.list_dir(".")["entries"]][:10])
     print("read config.py    ->", reader.read_file("config.py", 1, 3)["lines"])
-    for bad in ("/etc/passwd", "../../etc/passwd"):
+    for escape_path in ("/etc/passwd", "../../etc/passwd"):
         try:
-            reader.read_file(bad)
-        except PathDenied as e:
-            print(f"read {bad:<16} -> denied: {e.reason}")
+            reader.read_file(escape_path)
+        except PathDenied as denied:
+            print(f"read {escape_path:<16} -> denied: {denied.reason}")

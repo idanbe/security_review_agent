@@ -21,29 +21,29 @@ class OutputWriter:
         self.run_id = run_id
         self.trajectory_path = self.out_dir / "trajectory.jsonl"
         self.trajectory_path.write_text("")
-        self._seq = 0
+        self._sequence = 0
 
     def log_step(self, action: str, **data: Any) -> None:
-        self._seq += 1
-        record = {"run_id": self.run_id, "seq": self._seq,
+        self._sequence += 1
+        record = {"run_id": self.run_id, "seq": self._sequence,
                   "ts": datetime.now(timezone.utc).isoformat(), "action": action, **data}
-        with self.trajectory_path.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(record, ensure_ascii=False, default=str) + "\n")
-            f.flush()
-            os.fsync(f.fileno())
+        with self.trajectory_path.open("a", encoding="utf-8") as trajectory_file:
+            trajectory_file.write(json.dumps(record, ensure_ascii=False, default=str) + "\n")
+            trajectory_file.flush()
+            os.fsync(trajectory_file.fileno())
 
     def write_atomic(self, name: str, text: str) -> None:
-        tmp = self.out_dir / f"{name}.tmp"
-        tmp.write_text(text, encoding="utf-8")
-        os.replace(tmp, self.out_dir / name)
+        temporary_path = self.out_dir / f"{name}.tmp"
+        temporary_path.write_text(text, encoding="utf-8")
+        os.replace(temporary_path, self.out_dir / name)
 
 
 if __name__ == "__main__":
     import tempfile
 
-    with tempfile.TemporaryDirectory() as d:
-        w = OutputWriter(Path(d), "demo")
-        w.log_step("transition", **{"from": "idle", "to": "running", "event": "RUN_STARTED"})
-        w.write_atomic("report.json", "{}")
-        print(w.trajectory_path.read_text().strip())
-        print(sorted(p.name for p in Path(d).iterdir()))
+    with tempfile.TemporaryDirectory() as demo_dir:
+        writer = OutputWriter(Path(demo_dir), "demo")
+        writer.log_step("transition", **{"from": "idle", "to": "running", "event": "RUN_STARTED"})
+        writer.write_atomic("report.json", "{}")
+        print(writer.trajectory_path.read_text().strip())
+        print(sorted(path.name for path in Path(demo_dir).iterdir()))

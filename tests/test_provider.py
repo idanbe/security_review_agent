@@ -37,75 +37,75 @@ def test_tool_call_parsed(fake_urlopen):
         {"id": "c1", "function": {"name": "list_dir", "arguments": "{\"path\": \".\"}"}},
         {"id": "c2", "function": {"name": "read_file", "arguments": "{}"}}]}}],
         "usage": {"prompt_tokens": 100, "completion_tokens": 7}}
-    r = OpenRouterProvider("m:free", 100, 5).complete([{"role": "user", "content": "x"}], [])
-    assert (r.tool_name, r.args_raw, r.tool_call_id, r.input_tokens, r.output_tokens) == \
+    reply_received = OpenRouterProvider("m:free", 100, 5).complete([{"role": "user", "content": "x"}], [])
+    assert (reply_received.tool_name, reply_received.args_raw, reply_received.tool_call_id, reply_received.input_tokens, reply_received.output_tokens) == \
         ("list_dir", '{"path": "."}', "c1", 100, 7)
-    assert r.extra_tool_calls == 1
+    assert reply_received.extra_tool_calls == 1
     sent = json.loads(fake_urlopen.requests[0].data)
     assert sent["model"] == "m:free" and sent["max_tokens"] == 100 and sent["tool_choice"] == "auto"
 
 
 def test_reply_without_tool_call(fake_urlopen):
-    r = OpenRouterProvider("m:free", 100, 5).complete([], [])
-    assert r.tool_name is None and r.content == "hi" and r.input_tokens == 0
+    reply_received = OpenRouterProvider("m:free", 100, 5).complete([], [])
+    assert reply_received.tool_name is None and reply_received.content == "hi" and reply_received.input_tokens == 0
 
 
 @pytest.mark.parametrize("code,temporary", [(429, True), (500, True), (503, True),
                                             (400, False), (401, False), (404, False)])
 def test_http_errors_classified(fake_urlopen, code, temporary):
     fake_urlopen.raise_http = code
-    with pytest.raises(LLMError) as e:
+    with pytest.raises(LLMError) as raised:
         OpenRouterProvider("m:free", 100, 5).complete([], [])
-    assert e.value.status == code and e.value.temporary is temporary
+    assert raised.value.status == code and raised.value.temporary is temporary
 
 
 def test_error_in_200_body(fake_urlopen):
     fake_urlopen.body = {"error": {"code": 429, "message": "rate limited upstream"}}
-    with pytest.raises(LLMError) as e:
+    with pytest.raises(LLMError) as raised:
         OpenRouterProvider("m:free", 100, 5).complete([], [])
-    assert e.value.status == 429 and e.value.temporary
+    assert raised.value.status == 429 and raised.value.temporary
 
 
 def test_timeout_is_temporary(fake_urlopen):
     fake_urlopen.raise_exc = TimeoutError()
-    with pytest.raises(LLMError) as e:
+    with pytest.raises(LLMError) as raised:
         OpenRouterProvider("m:free", 100, 5).complete([], [])
-    assert e.value.status is None and e.value.temporary
+    assert raised.value.status is None and raised.value.temporary
 
 
 def test_network_error_is_temporary(fake_urlopen):
     fake_urlopen.raise_exc = urllib.error.URLError("no route")
-    with pytest.raises(LLMError) as e:
+    with pytest.raises(LLMError) as raised:
         OpenRouterProvider("m:free", 100, 5).complete([], [])
-    assert e.value.temporary
+    assert raised.value.temporary
 
 
 def test_missing_key_is_permanent(monkeypatch, fake_urlopen):
     monkeypatch.delenv("OPENROUTER_API_KEY")
-    with pytest.raises(LLMError) as e:
+    with pytest.raises(LLMError) as raised:
         OpenRouterProvider("m:free", 100, 5).complete([], [])
-    assert e.value.status == 401 and not e.value.temporary and fake_urlopen.requests == []
+    assert raised.value.status == 401 and not raised.value.temporary and fake_urlopen.requests == []
 
 
 def test_api_key_not_in_error(fake_urlopen, monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-secret")
     fake_urlopen.raise_http = 401
-    p = OpenRouterProvider("m:free", 100, 5)
-    with pytest.raises(LLMError) as e:
-        p.complete([], [])
-    assert "sk-secret" not in str(e.value) and "sk-secret" not in repr(p)
+    provider = OpenRouterProvider("m:free", 100, 5)
+    with pytest.raises(LLMError) as raised:
+        provider.complete([], [])
+    assert "sk-secret" not in str(raised.value) and "sk-secret" not in repr(provider)
 
 
 def test_scripted_provider():
     reply = LLMReply("list_dir", "{}", "c1", "", 1, 1, 0)
-    p = ScriptedProvider([LLMError(429, "x"), reply])
+    provider = ScriptedProvider([LLMError(429, "x"), reply])
     with pytest.raises(LLMError):
-        p.complete([{"role": "user", "content": "a"}], [])
-    assert p.complete([], []) is reply
-    with pytest.raises(LLMError) as e:
-        p.complete([], [])
-    assert e.value.status == 400
-    assert len(p.calls) == 3
+        provider.complete([{"role": "user", "content": "a"}], [])
+    assert provider.complete([], []) is reply
+    with pytest.raises(LLMError) as raised:
+        provider.complete([], [])
+    assert raised.value.status == 400
+    assert len(provider.calls) == 3
 
 
 # --- final review fixes ---------------------------------------------------------
@@ -117,28 +117,28 @@ import http.client  # noqa: E402
                                  http.client.IncompleteRead(b"")])
 def test_connection_drop_is_temporary(fake_urlopen, exc):
     fake_urlopen.raise_exc = exc
-    with pytest.raises(LLMError) as e:
+    with pytest.raises(LLMError) as raised:
         OpenRouterProvider("m:free", 100, 5).complete([], [])
-    assert e.value.status is None and e.value.temporary
+    assert raised.value.status is None and raised.value.temporary
 
 
 @pytest.mark.parametrize("body", [{"error": "boom"}, {"error": {"message": None}}, {"error": None}])
 def test_odd_error_bodies_become_llm_errors(fake_urlopen, body):
     fake_urlopen.body = body
-    with pytest.raises(LLMError) as e:
+    with pytest.raises(LLMError) as raised:
         OpenRouterProvider("m:free", 100, 5).complete([], [])
-    assert e.value.temporary
+    assert raised.value.temporary
 
 
 def test_408_is_temporary(fake_urlopen):
     fake_urlopen.raise_http = 408
-    with pytest.raises(LLMError) as e:
+    with pytest.raises(LLMError) as raised:
         OpenRouterProvider("m:free", 100, 5).complete([], [])
-    assert e.value.temporary
+    assert raised.value.temporary
 
 
 def test_arguments_as_object_are_normalized(fake_urlopen):
     fake_urlopen.body = {"choices": [{"message": {"tool_calls": [
         {"id": "c1", "function": {"name": "list_dir", "arguments": {"path": "."}}}]}}]}
-    r = OpenRouterProvider("m:free", 100, 5).complete([], [])
-    assert json.loads(r.args_raw) == {"path": "."}
+    reply_received = OpenRouterProvider("m:free", 100, 5).complete([], [])
+    assert json.loads(reply_received.args_raw) == {"path": "."}
