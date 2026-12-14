@@ -7,7 +7,6 @@ Each tool does one job and returns (event, result_for_llm).
 Run: uv run tools.py
 """
 
-import os
 from typing import Any, Callable
 
 from state import AgentState
@@ -22,7 +21,7 @@ Result = tuple[str, dict[str, Any]]
 
 def _list_dir(args: dict, state: AgentState, reader: WorkspaceReader, call_id: str) -> Result:
     listing = reader.list_dir(args["path"])
-    path = os.path.normpath(args["path"])
+    path = reader.canonical(args["path"])
     if path not in state.listed_dirs:
         state.listed_dirs.append(path)
     return "TOOL_SUCCEEDED", listing
@@ -30,7 +29,7 @@ def _list_dir(args: dict, state: AgentState, reader: WorkspaceReader, call_id: s
 
 def _read_file(args: dict, state: AgentState, reader: WorkspaceReader, call_id: str) -> Result:
     r = reader.read_file(args["path"], args.get("start_line", 1), args.get("end_line"))
-    path = os.path.normpath(args["path"])
+    path = reader.canonical(args["path"])  # `link/../x` is stored as the file actually read
     # The ledger keeps the clamped range: grounding never trusts lines that don't exist.
     state.reads.append({"read_id": call_id, "path": path,
                         "start_line": r["start_line"], "end_line": r["end_line"]})
@@ -48,21 +47,22 @@ def _record_attack_surface(args: dict, state: AgentState, reader: WorkspaceReade
     else:
         if not isinstance(state.attack_surface[section], list):
             state.attack_surface[section] = []
+        path = reader.canonical(args["path"])
         state.attack_surface[section].append({
-            "summary": args["summary"], "path": os.path.normpath(args["path"]),
+            "summary": args["summary"], "path": path,
             "start_line": args["start_line"], "end_line": args["end_line"],
-            "read_id": state.find_read(args["path"], args["start_line"], args["end_line"]),
+            "read_id": state.find_read(path, args["start_line"], args["end_line"]),
         })
     return "ATTACK_SURFACE_RECORDED", {"ok": True, "empty_sections": state.empty_sections()}
 
 
 def _record_observation(args: dict, state: AgentState, reader: WorkspaceReader, call_id: str) -> Result:
+    path = reader.canonical(args["path"])
     state.observations.append({
-        "title": args["title"], "description": args["description"],
-        "path": os.path.normpath(args["path"]),
+        "title": args["title"], "description": args["description"], "path": path,
         "start_line": args["start_line"], "end_line": args["end_line"],
         "confidence": args["confidence"],
-        "read_id": state.find_read(args["path"], args["start_line"], args["end_line"]),
+        "read_id": state.find_read(path, args["start_line"], args["end_line"]),
     })
     result = {"ok": True, "observations": len(state.observations), "empty_sections": state.empty_sections()}
     if len(state.observations) >= MAX_OBSERVATIONS and not state.empty_sections():

@@ -52,3 +52,15 @@ def test_report_write_failure_exits_1(ws, tmp_path, monkeypatch):
     monkeypatch.setattr("output.OutputWriter.write_atomic",
                         lambda *a: (_ for _ in ()).throw(OSError("disk full")))
     assert main(args(ws, tmp_path / "o"), provider=ScriptedProvider([])) == 1
+
+
+def test_trace_check_failure_is_not_a_traceback(ws, tmp_path, monkeypatch, capsys):
+    def broken(*a):
+        raise ValueError("partial jsonl line")
+    monkeypatch.setattr("main.verify_run", broken)
+    script = [tc("read_file", path="app.py"),
+              *[tc("record_attack_surface", section=s, not_found=True, paths_checked=["app.py"])
+                for s in SECTIONS],
+              tc("request_report")]
+    assert main(args(ws, tmp_path / "o"), provider=ScriptedProvider(script)) == 0
+    assert "trace_check: failed" in capsys.readouterr().out

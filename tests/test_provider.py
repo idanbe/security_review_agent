@@ -106,3 +106,39 @@ def test_scripted_provider():
         p.complete([], [])
     assert e.value.status == 400
     assert len(p.calls) == 3
+
+
+# --- final review fixes ---------------------------------------------------------
+
+import http.client  # noqa: E402
+
+
+@pytest.mark.parametrize("exc", [http.client.RemoteDisconnected("closed"), ConnectionResetError(),
+                                 http.client.IncompleteRead(b"")])
+def test_connection_drop_is_temporary(fake_urlopen, exc):
+    fake_urlopen.raise_exc = exc
+    with pytest.raises(LLMError) as e:
+        OpenRouterProvider("m:free", 100, 5).complete([], [])
+    assert e.value.status is None and e.value.temporary
+
+
+@pytest.mark.parametrize("body", [{"error": "boom"}, {"error": {"message": None}}, {"error": None}])
+def test_odd_error_bodies_become_llm_errors(fake_urlopen, body):
+    fake_urlopen.body = body
+    with pytest.raises(LLMError) as e:
+        OpenRouterProvider("m:free", 100, 5).complete([], [])
+    assert e.value.temporary
+
+
+def test_408_is_temporary(fake_urlopen):
+    fake_urlopen.raise_http = 408
+    with pytest.raises(LLMError) as e:
+        OpenRouterProvider("m:free", 100, 5).complete([], [])
+    assert e.value.temporary
+
+
+def test_arguments_as_object_are_normalized(fake_urlopen):
+    fake_urlopen.body = {"choices": [{"message": {"tool_calls": [
+        {"id": "c1", "function": {"name": "list_dir", "arguments": {"path": "."}}}]}}]}
+    r = OpenRouterProvider("m:free", 100, 5).complete([], [])
+    assert json.loads(r.args_raw) == {"path": "."}

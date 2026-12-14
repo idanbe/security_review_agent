@@ -93,9 +93,13 @@ def transition(state: AgentState, event: str, writer: OutputWriter) -> None:
                                      "event": event, "stop_reason": state.stop_reason})
 
 
-def next_call_estimate(messages: list[dict], config: RunConfig) -> float:
-    """§6: (input_tokens × price.input + max_tokens_per_call × price.output) / 1000."""
-    input_tokens = len(json.dumps(messages)) // 4  # ponytail: chars/4 estimate, no tokenizer
+def next_call_estimate(messages: list[dict], config: RunConfig, tools: list[dict]) -> float:
+    """§6: (input_tokens × price.input + max_tokens_per_call × price.output) / 1000.
+
+    input_tokens counts the whole request: messages and the tools payload.
+    """
+    # ponytail: chars/3 over-estimates on purpose (code runs ~3 chars/token); no tokenizer dependency
+    input_tokens = (len(json.dumps(messages)) + len(json.dumps(tools))) // 3
     price = config.price_per_1k_tokens
     return (input_tokens * price["input"] + config.max_tokens_per_call * price["output"]) / 1000
 
@@ -105,6 +109,8 @@ def _parse_args(args_raw: str | None) -> tuple[dict | None, str | None]:
         args = json.loads(args_raw or "{}")
     except json.JSONDecodeError as e:
         return None, f"args_not_json: {e.msg}"
+    except TypeError:
+        return None, "args_not_json: arguments must be a JSON string"
     if not isinstance(args, dict):
         return None, "args_not_json: arguments must be a JSON object"
     return args, None
@@ -144,7 +150,7 @@ def run_agent(config: RunConfig, provider: LLMProvider, reader: WorkspaceReader,
         if state.iteration >= config.max_iterations:
             transition(state, "ITERATION_LIMIT_REACHED", writer)
             break
-        if state.cost_spent_usd + next_call_estimate(messages, config) > config.budget_usd:
+        if state.cost_spent_usd + next_call_estimate(messages, config, tools) > config.budget_usd:
             transition(state, "BUDGET_EXHAUSTED", writer)
             break
 
@@ -230,10 +236,14 @@ if __name__ == "__main__":
     import sys
     from pathlib import Path
 
-    from config import build_run_config
+    from config import build_run_config, check_start
     from llm_provider import OpenRouterProvider
 
-    cfg = build_run_config(sys.argv[1] if len(sys.argv) > 1 else ".", "./out/demo", 0.05)
+    if len(sys.argv) != 3:
+        sys.exit("usage: uv run --env-file .env agent_loop.py <workspace> <out_dir>  (prefer main.py)")
+    cfg = build_run_config(sys.argv[1], sys.argv[2], 0.05)
+    if check_start(cfg):
+        sys.exit(f"cannot start: {check_start(cfg)}")
     s = AgentState.new()
     w = OutputWriter(cfg.out_path, s.run_id)
     transition(s, "RUN_STARTED", w)

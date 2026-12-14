@@ -39,24 +39,31 @@ class WorkspaceReader:
             raise PathDenied("invalid_path")
         if os.path.isabs(rel) or rel.startswith("~"):
             raise PathDenied("absolute_path")
-        real = (self.root / rel).resolve()
+        try:
+            real = (self.root / rel).resolve()
+        except (RuntimeError, OSError, ValueError):  # symlink loop, name too long, ...
+            raise PathDenied("invalid_path")
         if not real.is_relative_to(self.root):
             raise PathDenied("outside_workspace")
         return real
 
+    def canonical(self, rel: str) -> str:
+        """The real path relative to the root: one name per file for reads, citations and checks."""
+        return str(self.resolve(rel).relative_to(self.root))
+
     def list_dir(self, rel: str) -> dict:
         self.resolve(rel)
         path = self.root / rel
-        if path.is_symlink():
-            raise ToolFailed("symlink_not_followed")
-        if not path.exists():
-            raise ToolFailed("not_found")
-        if not path.is_dir():
-            raise ToolFailed("not_a_directory")
         try:
+            if path.is_symlink():
+                raise ToolFailed("symlink_not_followed")
+            if not path.exists():
+                raise ToolFailed("not_found")
+            if not path.is_dir():
+                raise ToolFailed("not_a_directory")
             with os.scandir(path) as it:
                 entries = [{"name": e.name, "type": _entry_type(e)} for e in it]
-        except PermissionError:
+        except OSError:
             raise ToolFailed("unreadable")
         return {"path": rel, "entries": sorted(entries, key=lambda e: e["name"])}
 

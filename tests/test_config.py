@@ -2,7 +2,18 @@ from config import build_run_config, check_start
 
 
 def test_check_start_ok(tmp_path):
-    assert check_start(build_run_config(str(tmp_path), str(tmp_path / "out"), 1.0)) == []
+    (tmp_path / "ws").mkdir()
+    assert check_start(build_run_config(str(tmp_path / "ws"), str(tmp_path / "out"), 1.0)) == []
+
+
+def test_out_inside_workspace_refused(tmp_path):
+    assert check_start(build_run_config(str(tmp_path), str(tmp_path), 1.0)) == ["out_inside_workspace"]
+    assert check_start(build_run_config(str(tmp_path), str(tmp_path / "out"), 1.0)) == ["out_inside_workspace"]
+
+
+def test_non_finite_budget_refused(tmp_path):
+    for bad in (float("nan"), float("inf")):
+        assert check_start(build_run_config(str(tmp_path), "out", bad)) == ["budget_not_finite"]
 
 
 def test_check_start_errors(tmp_path):

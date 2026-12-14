@@ -36,9 +36,9 @@ def test_budget_hard_stop(run):
 
 
 def test_budget_stops_mid_run(run):
-    # each call costs 0.11 (110 tokens at $1/1k); the estimate is ~2.5 and grows with the prompt
-    r = run([tc("list_dir", path=".")] * 50, price=1.0, budget=3.0)
-    assert r.state.stop_reason == "budget" and r.state.iteration >= 1 and r.state.cost_spent_usd <= 3.0
+    # each call costs 0.11 (110 tokens at $1/1k); the estimate (prompt + tools + 2048 out) is ~3.8 and grows
+    r = run([tc("list_dir", path=".")] * 50, price=1.0, budget=5.0)
+    assert r.state.stop_reason == "budget" and r.state.iteration >= 1 and r.state.cost_spent_usd <= 5.0
 
 
 def test_iteration_limit(run):
@@ -134,8 +134,8 @@ def test_next_call_estimate(tmp_path):
     cfg = dataclasses.replace(build_run_config(str(tmp_path), str(tmp_path), 1.0),
                               price_per_1k_tokens={"input": 1.0, "output": 2.0}, max_tokens_per_call=1000)
     msgs = [{"role": "user", "content": "x" * 3980}]
-    tokens = len(json.dumps(msgs)) // 4
-    assert next_call_estimate(msgs, cfg) == (tokens * 1.0 + 1000 * 2.0) / 1000
+    tokens = (len(json.dumps(msgs)) + len("[]")) // 3
+    assert next_call_estimate(msgs, cfg, []) == (tokens * 1.0 + 1000 * 2.0) / 1000
 
 
 def test_every_step_logged_and_traceable(run):
@@ -148,3 +148,18 @@ def test_every_step_logged_and_traceable(run):
     llm_ids = {t["call_id"] for t in llm}
     tools = [t for t in traj if str(t.get("call_id", "")).startswith("tool-")]
     assert len(tools) == len(FULL) and all(t["parent_call_id"] in llm_ids for t in tools)
+
+
+def test_arguments_as_object_do_not_crash(run):
+    r = run([LLMReply("list_dir", {"path": "."}, "c1", "", 10, 1)])
+    assert r.state.stop_reason == "llm_failed"
+    assert any(e["reason"].startswith("args_not_json") for e in r.state.errors)
+
+
+def test_estimate_counts_tools_payload(tmp_path):
+    import dataclasses
+    cfg = dataclasses.replace(build_run_config(str(tmp_path), str(tmp_path), 1.0),
+                              price_per_1k_tokens={"input": 1.0, "output": 0.0})
+    msgs = [{"role": "user", "content": "x"}]
+    tools = [{"type": "function", "function": {"name": "t", "description": "d" * 3000}}]
+    assert next_call_estimate(msgs, cfg, tools) - next_call_estimate(msgs, cfg, []) >= 3000 / 3 / 1000

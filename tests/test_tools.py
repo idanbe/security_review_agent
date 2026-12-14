@@ -68,3 +68,25 @@ def test_fifth_observation_with_empty_section_is_accepted(state, reader):
 
 def test_request_report(state, reader):
     assert run_tool("request_report", {}, state, reader, "tool-5")[0] == "REPORT_REQUESTED"
+
+
+def test_citation_must_name_the_file_actually_read(state, reader):
+    import os
+
+    from tool_gateway import validate_tool_call
+    root = reader.root
+    (root / "deep" / "dir").mkdir(parents=True)
+    os.symlink("deep/dir", root / "link")
+    (root / "deep" / "secret.py").write_text("".join(f"s{n}\n" for n in range(1, 11)))
+    (root / "secret.py").write_text("only line\n")
+    state.reads.clear()
+    run_tool("read_file", {"path": "link/../secret.py"}, state, reader, "tool-2")
+    assert state.reads[-1]["path"] == "deep/secret.py"
+
+    def obs(path):
+        return {"tool": "record_observation", "args": {**OBS, "path": path, "start_line": 5, "end_line": 9}}
+    assert validate_tool_call(state, obs("secret.py"), reader, True)["event"] == "OBSERVATION_REJECTED"
+    assert validate_tool_call(state, obs("deep/secret.py"), reader, True)["allow"] is True
+    assert validate_tool_call(state, obs("link/../secret.py"), reader, True)["allow"] is True
+    run_tool("record_observation", obs("link/../secret.py")["args"], state, reader, "tool-3")
+    assert state.observations[-1]["path"] == "deep/secret.py"

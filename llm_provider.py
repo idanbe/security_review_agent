@@ -13,6 +13,7 @@ The API key lives only here: read from OPENROUTER_API_KEY, never logged, never i
 Run: uv run --env-file .env llm_provider.py
 """
 
+import http.client
 import json
 import os
 import urllib.error
@@ -47,7 +48,7 @@ class LLMError(Exception):
     @property
     def temporary(self) -> bool:
         """Decision 8: 429, 5xx or timeout = temporary; 400, 401, 404 = permanent."""
-        return self.status is None or self.status == 429 or self.status >= 500
+        return self.status is None or self.status in (408, 429) or self.status >= 500
 
 
 class LLMProvider(Protocol):
@@ -77,7 +78,7 @@ class OpenRouterProvider:
                 data = json.loads(response.read())
         except urllib.error.HTTPError as e:
             raise LLMError(e.code, f"HTTP {e.code}") from None
-        except (urllib.error.URLError, TimeoutError) as e:
+        except (OSError, http.client.HTTPException) as e:  # URLError, timeout, reset, TLS, short read
             raise LLMError(None, f"network or timeout: {type(e).__name__}") from None
         except json.JSONDecodeError:
             raise LLMError(502, "response is not JSON") from None
@@ -86,9 +87,9 @@ class OpenRouterProvider:
 
 def _parse(data: dict[str, Any]) -> LLMReply:
     if "error" in data:
-        error = data["error"] or {}
+        error = data["error"] if isinstance(data["error"], dict) else {"message": data["error"]}
         code = error.get("code") if isinstance(error.get("code"), int) else 502
-        raise LLMError(code, str(error.get("message", "provider error"))[:200])
+        raise LLMError(code, str(error.get("message") or "provider error")[:200])
     try:
         message = data["choices"][0]["message"]
     except (KeyError, IndexError, TypeError):
@@ -97,9 +98,12 @@ def _parse(data: dict[str, Any]) -> LLMReply:
     calls = message.get("tool_calls") or []
     first = calls[0] if calls else {}
     function = first.get("function") or {}
+    arguments = function.get("arguments")
+    if arguments is not None and not isinstance(arguments, str):
+        arguments = json.dumps(arguments)  # some providers send an object, not a string
     return LLMReply(
         tool_name=function.get("name"),
-        args_raw=function.get("arguments"),
+        args_raw=arguments,
         tool_call_id=first.get("id"),
         content=message.get("content") or "",
         input_tokens=usage.get("prompt_tokens") or 0,

@@ -94,3 +94,11 @@ def test_report_rejected_while_sections_empty_and_budget_left(state, reader):
     d = validate_tool_call(state, call("request_report"), reader, True)
     assert d["event"] == "REPORT_REJECTED" and "entry_points" in d["reason"]
     assert validate_tool_call(state, call("request_report"), reader, False)["allow"] is True
+
+
+def test_non_integer_line_numbers_rejected(state, reader):
+    for bad in (2.0, True):
+        d = validate_tool_call(state, call("read_file", path="app.py", start_line=bad), reader, True)
+        assert d["event"] == "LLM_OUTPUT_INVALID", bad
+        d = validate_tool_call(state, call("record_observation", **{**OBS, "end_line": bad}), reader, True)
+        assert d["event"] == "LLM_OUTPUT_INVALID", bad

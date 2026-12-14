@@ -86,3 +86,28 @@ def test_binary_and_missing_fail(reader):
 def test_reader_has_no_write_methods():
     assert not [n for n in dir(WorkspaceReader)
                 if n.startswith(("write", "delete", "remove", "run", "exec"))]
+
+
+def test_symlink_loop_is_denied_not_crash(reader):
+    os.symlink("loop_b", reader.root / "loop_a")
+    os.symlink("loop_a", reader.root / "loop_b")
+    with pytest.raises((PathDenied, ToolFailed)):
+        reader.read_file("loop_a/x")
+    with pytest.raises((PathDenied, ToolFailed)):
+        reader.list_dir("loop_a")
+
+
+def test_overlong_name_fails_cleanly(reader):
+    with pytest.raises((PathDenied, ToolFailed)):
+        reader.list_dir("x" * 300)
+    with pytest.raises((PathDenied, ToolFailed)):
+        reader.read_file("x" * 300)
+
+
+def test_canonical_resolves_symlinked_dotdot(tmp_path):
+    ws = tmp_path / "ws"
+    (ws / "deep" / "dir").mkdir(parents=True)
+    os.symlink("deep/dir", ws / "link")
+    r = WorkspaceReader(ws)
+    assert r.canonical("link/../secret.py") == "deep/secret.py"
+    assert r.canonical("./app.py") == "app.py" and r.canonical(".") == "."

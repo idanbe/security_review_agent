@@ -44,7 +44,7 @@ def _paths_in(args: dict) -> list[str]:
     return paths + list(args.get("paths_checked", []))
 
 
-def _check_attack_surface(state: AgentState, args: dict) -> dict[str, Any] | None:
+def _check_attack_surface(state: AgentState, args: dict, reader: WorkspaceReader) -> dict[str, Any] | None:
     if args.get("not_found"):
         if not args.get("paths_checked"):
             return _decision(False, "not_found needs paths_checked", "ATTACK_SURFACE_REJECTED")
@@ -52,17 +52,17 @@ def _check_attack_surface(state: AgentState, args: dict) -> dict[str, Any] | Non
     needed = [k for k in ("summary", "path", "start_line", "end_line") if k not in args]
     if needed:
         return _decision(False, f"missing fields: {needed}", "ATTACK_SURFACE_REJECTED")
-    if state.find_read(args["path"], args["start_line"], args["end_line"]) is None:
+    if state.find_read(reader.canonical(args["path"]), args["start_line"], args["end_line"]) is None:
         return _decision(False, _not_grounded(args), "ATTACK_SURFACE_REJECTED")
     return None
 
 
-def _check_observation(state: AgentState, args: dict) -> dict[str, Any] | None:
+def _check_observation(state: AgentState, args: dict, reader: WorkspaceReader) -> dict[str, Any] | None:
     if len(state.observations) >= MAX_OBSERVATIONS:
         return _decision(False, "observation_cap_reached", "OBSERVATION_REJECTED")
     if args["confidence"] not in CONFIDENCE_LEVELS:
         return _decision(False, "bad_confidence", "OBSERVATION_REJECTED")
-    if state.find_read(args["path"], args["start_line"], args["end_line"]) is None:
+    if state.find_read(reader.canonical(args["path"]), args["start_line"], args["end_line"]) is None:
         return _decision(False, _not_grounded(args), "OBSERVATION_REJECTED")
     return None
 
@@ -83,6 +83,9 @@ def validate_tool_call(state: AgentState, call: dict, reader: WorkspaceReader,
     error = _schema_error(meta["parameters"], args)
     if error:
         return _decision(False, f"schema: {error}", "LLM_OUTPUT_INVALID")
+    for key in ("start_line", "end_line"):  # JSON Schema's "integer" also accepts 2.0
+        if key in args and type(args[key]) is not int:
+            return _decision(False, f"schema: {key}: must be a whole number", "LLM_OUTPUT_INVALID")
 
     for path in _paths_in(args):
         try:
@@ -92,9 +95,9 @@ def validate_tool_call(state: AgentState, call: dict, reader: WorkspaceReader,
 
     blocked = None
     if tool == "record_attack_surface":
-        blocked = _check_attack_surface(state, args)
+        blocked = _check_attack_surface(state, args, reader)
     elif tool == "record_observation":
-        blocked = _check_observation(state, args)
+        blocked = _check_observation(state, args, reader)
     elif tool == "request_report" and budget_left and state.empty_sections():
         blocked = _decision(False, f"empty_sections: {state.empty_sections()}", "REPORT_REJECTED")
     return blocked or _decision(True, "ok", "ALLOWED")

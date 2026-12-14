@@ -72,9 +72,12 @@ def main(argv: list[str] | None = None, provider: LLMProvider | None = None) -> 
     print(f"status={state.status} stop_reason={state.stop_reason} "
           f"observations={len(state.observations)} cost=${state.cost_spent_usd:.4f} out={config.out_path}")
     if state.report_status == "written":
-        v = verify_run(config.out_path, config.budget_usd, config.max_iterations)
-        print(f'trace_check: grounded={v["grounded"]} within_limits={v["limits"]["within_limits"]} '
-              f'no_escape={v["escape"]["no_escape"]}')
+        try:
+            v = verify_run(config.out_path, config.budget_usd, config.max_iterations)
+            print(f'trace_check: grounded={v["grounded"]} within_limits={v["limits"]["within_limits"]} '
+                  f'no_escape={v["escape"]["no_escape"]}')
+        except Exception as e:
+            print(f"trace_check: failed ({type(e).__name__}: {e})")
     return 0 if state.status == "done" else 1
 
 

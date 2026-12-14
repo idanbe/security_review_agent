@@ -6,6 +6,7 @@ RunConfig is read-only and built once at start from the CLI and these constants.
 Run: uv run config.py
 """
 
+import math
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -54,8 +55,12 @@ def check_start(config: RunConfig) -> list[str]:
         errors.append("workspace_not_a_directory")
     elif not os.access(config.workspace, os.R_OK | os.X_OK):
         errors.append("workspace_not_readable")
-    if config.budget_usd < 0:
+    if not math.isfinite(config.budget_usd):
+        errors.append("budget_not_finite")
+    elif config.budget_usd < 0:
         errors.append("budget_negative")
+    if config.out_path.is_relative_to(config.workspace):
+        errors.append("out_inside_workspace")  # the workspace is never written to
     limits = (config.max_iterations, config.max_llm_retries,
               config.max_llm_invalid_outputs, config.max_tokens_per_call)
     if any(n <= 0 for n in limits):
