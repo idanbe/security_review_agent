@@ -21,17 +21,19 @@ from dotenv import load_dotenv
 
 ENV_FILE = Path(__file__).parent / ".env"  # found from any working directory
 
-DEFAULT_MODEL = "z-ai/glm-5.3:free"
-FREE_MODEL_SUFFIX = ":free"
+DEFAULT_MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free"
+# "openrouter/free" is a router that picks a free model for each call
+FREE_MODEL_SUFFIXES = (":free", "openrouter/free")
 
-MAX_ITERATIONS = 40
+MAX_ITERATIONS = 80  # one file per call, so this also limits how many files a run can read
 MAX_LLM_RETRIES = 4
 MAX_LLM_INVALID_OUTPUTS = 3
-MAX_TOKENS_PER_CALL = 2048
+MAX_TOKENS_PER_CALL = 8192
 LLM_TIMEOUT_S = 90
 MAX_OBSERVATIONS = 5     # precision over recall: the report holds at most 5 findings
-CONFIDENCE_LEVELS = ("high", "medium", "low")  # every finding must carry one of these
-MAX_LINES_PER_READ = 400  # keeps one big file (lockfile, minified JS) from filling the model's context
+# every finding must carry one of these
+CONFIDENCE_LEVELS = ("high", "medium", "low")
+MAX_LINES_PER_READ = 400
 SYSTEM_PROMPT_VERSION = "v1"  # prompts/system_prompt_v1.md
 
 
@@ -91,7 +93,8 @@ def check_start(config: RunConfig) -> list[str]:
     elif config.budget_usd < 0:
         errors.append("budget_negative")
     if config.out_path.is_relative_to(config.workspace):
-        errors.append("out_inside_workspace")  # the workspace is never written to
+        # the workspace is never written to
+        errors.append("out_inside_workspace")
     limits = (config.max_iterations, config.max_llm_retries,
               config.max_llm_invalid_outputs, config.max_tokens_per_call)
     if any(limit <= 0 for limit in limits):
@@ -101,8 +104,9 @@ def check_start(config: RunConfig) -> list[str]:
         errors.append("price_not_a_number")
     elif any(price < 0 for price in prices):
         errors.append("price_negative")
-    elif not config.model.endswith(FREE_MODEL_SUFFIX) and not any(prices):
-        errors.append("price_missing_for_paid_model")  # a zero price would make the budget meaningless
+    elif not config.model.endswith(FREE_MODEL_SUFFIXES) and not any(prices):
+        # a zero price would make the budget meaningless
+        errors.append("price_missing_for_paid_model")
     return errors
 
 

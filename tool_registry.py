@@ -10,63 +10,80 @@ a tool the LLM invents has no entry, so it can never run.
 Run: uv run tool_registry.py
 """
 
-from typing import Any
+from typing import Annotated, Any, Literal
+
+from pydantic import Field
 
 from config import MAX_LINES_PER_READ, MAX_OBSERVATIONS
 from state import SECTIONS
+from strict_model import LineNumber, StrictModel
 
-_PATH = {"type": "string", "description": "Path relative to the workspace root."}
-_LINE = {"type": "integer", "minimum": 1}
+WorkspacePath = Annotated[str, Field(description="Path relative to the workspace root.")]
 
 
-def _schema(properties: dict, required: list[str]) -> dict:
-    return {"type": "object", "properties": properties,
-            "required": required, "additionalProperties": False}
+# --- arguments of each tool: the LLM sees their JSON schema, the pre-tool guardrail validates with them ---
+
+class ListDirArgs(StrictModel):
+    path: WorkspacePath
+
+
+class ReadFileArgs(StrictModel):
+    path: WorkspacePath
+    start_line: LineNumber = 1
+    end_line: LineNumber | None = None
+
+
+class RecordAttackSurfaceArgs(StrictModel):
+    section: Literal[*SECTIONS]
+    summary: str | None = None
+    path: WorkspacePath | None = None
+    start_line: LineNumber | None = None
+    end_line: LineNumber | None = None
+    not_found: bool | None = None
+    paths_checked: list[str] | None = None
+
+
+class RecordObservationArgs(StrictModel):
+    title: str
+    description: str
+    path: WorkspacePath
+    start_line: LineNumber
+    end_line: LineNumber
+    # Any string passes here. The pre-tool guardrail checks the level, so a bad value is
+    # OBSERVATION_REJECTED, a domain rejection, rather than LLM_OUTPUT_INVALID.
+    confidence: str
+
+
+class RequestReportArgs(StrictModel):
+    pass
 
 
 TOOL_REGISTRY: dict[str, dict[str, Any]] = {
     "list_dir": {
         "description": "List the entries of a directory in the workspace. Use '.' for the root.",
-        "parameters": _schema({"path": _PATH}, ["path"]),
+        "args_model": ListDirArgs,
     },
     "read_file": {
         "description": ("Read a file, or a line range of it. Returns numbered lines and a read_id. "
                         f"At most {MAX_LINES_PER_READ} lines per call; truncated=true means ask for the next range."),
-        "parameters": _schema({"path": _PATH, "start_line": _LINE, "end_line": _LINE}, ["path"]),
+        "args_model": ReadFileArgs,
     },
     "record_attack_surface": {
         "description": (
             "Record one attack surface entry, citing lines you already read: give summary, path, "
             "start_line, end_line. Or mark the section as not found: give not_found=true and "
             "paths_checked (the paths you looked at)."),
-        "parameters": _schema({
-            "section": {"type": "string", "enum": list(SECTIONS)},
-            "summary": {"type": "string"},
-            "path": _PATH,
-            "start_line": _LINE,
-            "end_line": _LINE,
-            "not_found": {"type": "boolean"},
-            "paths_checked": {"type": "array", "items": {"type": "string"}},
-        }, ["section"]),
+        "args_model": RecordAttackSurfaceArgs,
     },
     "record_observation": {
         "description": (
             f"Record one security observation (max {MAX_OBSERVATIONS}), citing lines you already read. "
             "confidence: high | medium | low."),
-        "parameters": _schema({
-            "title": {"type": "string"},
-            "description": {"type": "string"},
-            "path": _PATH,
-            "start_line": _LINE,
-            "end_line": _LINE,
-            # Checked by the pre-tool guardrail, not the schema, so a bad value is OBSERVATION_REJECTED,
-            # a domain rejection, rather than LLM_OUTPUT_INVALID.
-            "confidence": {"type": "string"},
-        }, ["title", "description", "path", "start_line", "end_line", "confidence"]),
+        "args_model": RecordObservationArgs,
     },
     "request_report": {
         "description": "Ask to finish. Accepted when every attack surface section is filled or not_found.",
-        "parameters": _schema({}, []),
+        "args_model": RequestReportArgs,
     },
 }
 
@@ -80,10 +97,10 @@ def openai_tools() -> list[dict[str, Any]]:
     """The registry in the OpenAI / OpenRouter `tools` format."""
     return [{"type": "function",
              "function": {"name": name, "description": meta["description"],
-                          "parameters": meta["parameters"]}}
+                          "parameters": meta["args_model"].model_json_schema()}}
             for name, meta in TOOL_REGISTRY.items()]
 
 
 if __name__ == "__main__":
-    print("read_file    ->", get_tool_metadata("read_file")["parameters"]["required"])
+    print("read_file    ->", get_tool_metadata("read_file")["args_model"].model_json_schema()["required"])
     print("write_file   ->", get_tool_metadata("write_file"), "(None = deny)")

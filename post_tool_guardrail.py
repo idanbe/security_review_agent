@@ -53,10 +53,19 @@ SECRET_TOKEN_PATTERN = re.compile(
     r"|gh[pousr]_[A-Za-z0-9]{36,}"     # GitHub tokens
     r"|xox[abprs]-[A-Za-z0-9\-]{10,}"  # Slack tokens
 )
+SECRET_NAME = r"""(?:pass|pwd|secret|api[_-]?key|token|access[_-]?key)\w*["']?\s*[:=]\s*"""
 # A quoted literal assigned to a secret-looking name: password = "hunter22", ADMIN_PASS = "...", userPwd = "..."
 # "pass" also covers password/passwd; a false match (bypass = "...") only hides a harmless value.
+# A version number is kept: package.json has "jsonwebtoken": "^9.0.2", and hiding it would report a secret that isn't there.
 SECRET_ASSIGNMENT_PATTERN = re.compile(
-    r"""(?i)((?:pass|pwd|secret|api[_-]?key|token|access[_-]?key)\w*["']?\s*[:=]\s*)(["'])([^"']{6,})\2""")
+    rf"""(?i)({SECRET_NAME})(["'])"""
+    r"""(?![\^~<>=v]*\d+\.\d+\.\d+(?:-(?:alpha|beta|rc|next|canary)[.\d]*)?\2)([^"']{6,})\2""")
+# The same, with the literal inside a hashing call: passwordHash: hashPassword("hunter22")
+# Only hashing calls: in getenv("DB_PASSWORD") or header("x-token") the literal is a name, not a secret.
+# An algorithm name is kept: createHash("sha256").
+SECRET_HASH_CALL_PATTERN = re.compile(
+    rf"""(?i)({SECRET_NAME}(?:await\s+)?(?:\w+\.)*\w*(?:hash|md5|sha\d|crypt|pbkdf2|argon2)\w*\(\s*b?)(["'])"""
+    r"""(?!(?:sha|ripemd|blake)\d*[a-z]?-?\d*\2)([^"']{6,})\2""")
 PRIVATE_KEY_BEGIN = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")
 PRIVATE_KEY_END = re.compile(r"-----END [A-Z ]*PRIVATE KEY-----")
 # A .env style line with an unquoted value: API_KEY=abc123 (quoted values are handled above)
@@ -89,7 +98,8 @@ def redact_private_keys(lines: list[str]) -> list[str]:
 
 def redact_secrets(line: str) -> str:
     line = SECRET_TOKEN_PATTERN.sub(REDACTED_SECRET, line)
-    line = SECRET_ASSIGNMENT_PATTERN.sub(lambda match: f"{match[1]}{match[2]}{REDACTED_SECRET}{match[2]}", line)
+    for pattern in (SECRET_ASSIGNMENT_PATTERN, SECRET_HASH_CALL_PATTERN):
+        line = pattern.sub(lambda match: f"{match[1]}{match[2]}{REDACTED_SECRET}{match[2]}", line)
     return DOTENV_SECRET_PATTERN.sub(lambda match: f"{match[1]}{REDACTED_SECRET}", line)
 
 

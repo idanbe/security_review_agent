@@ -1,25 +1,76 @@
 """
 Report - builds, validates and writes report.json and report.md
 
-report.json is the source of truth and must pass report.schema.json.
+report.json is the source of truth and must pass the Report model below.
 report.md is a pure rendering of that JSON, so it can't say anything the JSON doesn't.
 Only a run in status `reporting` can write a report.
-No report.md is written when report.json fails the schema, so the two never disagree.
+No report.md is written when report.json fails that model, so the two never disagree.
 
 Run: uv run report.py
 """
 
 import json
-from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
-from jsonschema import Draft202012Validator
+from pydantic import Field
 
+from config import CONFIDENCE_LEVELS, MAX_OBSERVATIONS
 from output import OutputWriter
-from state import SECTIONS, AgentState
+from state import SECTIONS, STOP_REASONS, AgentState
+from strict_model import LineNumber, StrictModel, validation_errors
 
-REPORT_SCHEMA = json.loads((Path(__file__).parent / "report.schema.json").read_text())
-_VALIDATOR = Draft202012Validator(REPORT_SCHEMA)
+
+# --- the shape of report.json ----------------------------------------------------------
+
+class Citation(StrictModel):
+    """Every claim points at lines of a file and at the read that showed them."""
+    path: str
+    start_line: LineNumber
+    end_line: LineNumber
+    read_id: str
+
+
+class AttackSurfaceEntry(Citation):
+    summary: str
+
+
+class NotFound(StrictModel):
+    not_found: Literal[True]
+    paths_checked: list[str] = Field(min_length=1)
+
+
+Section = list[AttackSurfaceEntry] | NotFound  # an empty list: not covered before the run stopped
+
+
+class AttackSurface(StrictModel):
+    project: Section
+    entry_points: Section
+    trust_boundaries: Section
+    secrets_config: Section
+    dependencies: Section
+
+
+class Observation(Citation):
+    title: str
+    description: str
+    confidence: Literal[*CONFIDENCE_LEVELS]
+
+
+class ReportError(StrictModel):
+    source: Literal["llm", "tool", "validator"]
+    code: str | int | None
+    reason: str
+
+
+class Report(StrictModel):
+    run_id: str
+    stop_reason: Literal[*STOP_REASONS]
+    attack_surface: AttackSurface
+    observations: list[Observation] = Field(max_length=MAX_OBSERVATIONS)
+    errors: list[ReportError]
+
+
+# --- build, validate, render, write ------------------------------------------------------
 
 _SECTION_TITLES = {
     "project": "Project",
@@ -41,8 +92,7 @@ def build_report(state: AgentState) -> dict[str, Any]:
 
 
 def validate_report(report: dict[str, Any]) -> list[str]:
-    return [f'{"/".join(str(part) for part in error.path) or "report"}: {error.message}'
-            for error in _VALIDATOR.iter_errors(report)]
+    return validation_errors(Report, report)
 
 
 def one_line(text: str) -> str:

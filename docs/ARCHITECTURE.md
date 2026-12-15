@@ -109,7 +109,7 @@ _Every event that can happen during a run. When an event happens, the system log
 | Event                              | Emitted when                                                    | State updated                                                  |
 | ---------------------------------- | --------------------------------------------------------------- | -------------------------------------------------------------- |
 | `RUN_STARTED`                      | start checks passed                                             | `status = running`                                             |
-| `RUN_START_FAILED`                 | workspace missing or unreadable, or config invalid              | `status = reporting`, `stop_reason = fatal_error`, `errors` |
+| `RUN_START_FAILED`                 | workspace missing or unreadable, or config invalid              | `status = reporting`, `stop_reason = fatal_error`, `errors`    |
 | `LLM_CALLED`                       | budget and iterations allow another call                        | `iteration`, `cost_spent_usd`, `pending_tool_call`             |
 | `BUDGET_EXHAUSTED`                 | `cost_spent_usd + next_call_estimate > budget_usd`              | `status = reporting`, `stop_reason = budget`                   |
 | `ITERATION_LIMIT_REACHED`          | `iteration = max_iterations`                                    | `status = reporting`, `stop_reason = iteration_limit`          |
@@ -135,20 +135,21 @@ _Every event that can happen during a run. When an event happens, the system log
 
 _Every action the system can perform during a run. Each action does one job and ends by emitting an event (Stage 7). The LLM can only ask for the tool actions; code runs all the others._
 
-| Action | Triggered by | What it does | Emits |
-|---|---|---|---|
-| `start_run` | CLI | checks workspace and config, builds RunConfig and State | `RUN_STARTED` / `RUN_START_FAILED` |
-| `call_llm` | Code | checks budget and iterations, sends prompt (rules + State summary + conversation), parses the tool call | `LLM_CALLED` / `BUDGET_EXHAUSTED` / `ITERATION_LIMIT_REACHED` / `LLM_RETRY` / `LLM_FAILED` / `LLM_OUTPUT_INVALID` / `LLM_INVALID_OUTPUT_LIMIT_REACHED` |
-| `validate_tool_call` | Code | registry, schema and path check on `pending_tool_call` | `LLM_OUTPUT_INVALID` / `PATH_DENIED` |
-| `list_dir` | LLM tool | lists entries without following symlinks | `TOOL_SUCCEEDED` / `TOOL_FAILED` |
-| `read_file` | LLM tool | opens read-only, no symlink follow; returns numbered lines and a `read_id` | `TOOL_SUCCEEDED` / `TOOL_FAILED` |
-| `record_attack_surface` | LLM tool | checks grounding, adds the entry | `ATTACK_SURFACE_RECORDED` / `ATTACK_SURFACE_REJECTED` |
-| `record_observation` | LLM tool | checks grounding, confidence and cap; adds the observation | `OBSERVATION_ACCEPTED` / `OBSERVATION_REJECTED` / `OBSERVATION_CAP_REACHED` |
-| `request_report` | LLM tool | checks every section is filled or `not_found` | `REPORT_REQUESTED` / `REPORT_REJECTED` |
-| `write_report` | Code | builds `report.json`, validates the schema, renders `report.md`, writes atomically | `REPORT_WRITTEN` / `REPORT_WRITE_FAILED` |
-| `log_step` | Code, after every action | appends one record to `trajectory.jsonl`: inputs, outputs, retries, outcome, tokens, latency, cost | — |
+| Action                  | Triggered by             | What it does                                                                                              | Emits                                                                                                                                                  |
+| ----------------------- | ------------------------ | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `start_run`             | CLI                      | checks workspace and config, builds RunConfig and State                                                   | `RUN_STARTED` / `RUN_START_FAILED`                                                                                                                     |
+| `call_llm`              | Code                     | checks budget and iterations, sends prompt (rules + State summary + conversation), parses the tool call   | `LLM_CALLED` / `BUDGET_EXHAUSTED` / `ITERATION_LIMIT_REACHED` / `LLM_RETRY` / `LLM_FAILED` / `LLM_OUTPUT_INVALID` / `LLM_INVALID_OUTPUT_LIMIT_REACHED` |
+| `validate_tool_call`    | Code                     | registry, schema and path check on `pending_tool_call`                                                    | `LLM_OUTPUT_INVALID` / `PATH_DENIED`                                                                                                                   |
+| `list_dir`              | LLM tool                 | lists entries without following symlinks                                                                  | `TOOL_SUCCEEDED` / `TOOL_FAILED`                                                                                                                       |
+| `read_file`             | LLM tool                 | opens read-only, no symlink follow; returns numbered lines and a `read_id`                                | `TOOL_SUCCEEDED` / `TOOL_FAILED`                                                                                                                       |
+| `record_attack_surface` | LLM tool                 | checks grounding, adds the entry                                                                          | `ATTACK_SURFACE_RECORDED` / `ATTACK_SURFACE_REJECTED`                                                                                                  |
+| `record_observation`    | LLM tool                 | checks grounding, confidence and cap; adds the observation                                                | `OBSERVATION_ACCEPTED` / `OBSERVATION_REJECTED` / `OBSERVATION_CAP_REACHED`                                                                            |
+| `request_report`        | LLM tool                 | checks every section is filled or `not_found`                                                             | `REPORT_REQUESTED` / `REPORT_REJECTED`                                                                                                                 |
+| `write_report`          | Code                     | builds `report.json`, validates the schema, renders `report.md`, writes atomically                        | `REPORT_WRITTEN` / `REPORT_WRITE_FAILED`                                                                                                               |
+| `log_step`              | Code, after every action | appends one record to `trajectory.jsonl`: inputs, outputs, retries, outcome, model, tokens, latency, cost | —                                                                                                                                                      |
 
 **External systems.** Each one sits behind a single adapter, so it can be swapped without touching the loop:
+
 - **LLM provider:** `LLMProvider`, one method, `complete(messages, tools) → reply`. The API key lives only here.
 - **Repository:** `WorkspaceReader`, with list and read only. It has no write, delete or run methods.
 - **Output folder:** `OutputWriter`, which writes reports atomically and appends to the trajectory.
@@ -157,19 +158,40 @@ _Every action the system can perform during a run. Each action does one job and 
 
 _How the run moves from one state to the next. Each row reads: in this state, when this event happens and this condition is true, the system does this action and moves to this next state. An event not listed here stops the run safely (last row)._
 
-| Current State | Event | Guard Condition | Action | Next State |
-|---|---|---|---|---|
-| idle | `RUN_STARTED` | workspace is a readable directory; config valid | `call_llm` | running |
-| idle | `RUN_START_FAILED` | workspace missing or unreadable, or config invalid | `write_report` (error report) | reporting |
-| running | `LLM_CALLED` | reply has a tool call | `validate_tool_call`, then run the tool | running |
-| running | `TOOL_SUCCEEDED` / `ATTACK_SURFACE_RECORDED` / `OBSERVATION_ACCEPTED` | path inside workspace; cited lines inside `reads` | update State, `call_llm` | running |
-| running | `TOOL_FAILED` | file binary or unreadable | send error back, `call_llm` | running |
-| running | `LLM_OUTPUT_INVALID` / `PATH_DENIED` / `ATTACK_SURFACE_REJECTED` / `OBSERVATION_REJECTED` / `REPORT_REJECTED` | `llm_invalid_output_count < max_llm_invalid_outputs` | send the reason back, `call_llm` | running |
-| running | `LLM_RETRY` | 429, 5xx or timeout; `llm_retry_count < max_llm_retries` | wait (exponential backoff), `call_llm` | running |
-| running | `BUDGET_EXHAUSTED` / `ITERATION_LIMIT_REACHED` / `LLM_FAILED` / `LLM_INVALID_OUTPUT_LIMIT_REACHED` | limit reached or permanent error | `write_report` | reporting |
-| running | `OBSERVATION_CAP_REACHED` / `REPORT_REQUESTED` | every attack surface section filled or `not_found` | `write_report` | reporting |
-| reporting | `REPORT_WRITTEN` | `report.json` passes the schema | render `report.md`, log run end | done |
-| reporting | `REPORT_WRITE_FAILED` | schema or write fails | partial JSON (to stdout if the write fails), log run end | stopped |
-| any | `UNKNOWN_EVENT` | — | `write_report` | reporting (`fatal_error`) |
+| Current State | Event                                                                                                         | Guard Condition                                          | Action                                                   | Next State                |
+| ------------- | ------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- | -------------------------------------------------------- | ------------------------- |
+| idle          | `RUN_STARTED`                                                                                                 | workspace is a readable directory; config valid          | `call_llm`                                               | running                   |
+| idle          | `RUN_START_FAILED`                                                                                            | workspace missing or unreadable, or config invalid       | `write_report` (error report)                            | reporting                 |
+| running       | `LLM_CALLED`                                                                                                  | reply has a tool call                                    | `validate_tool_call`, then run the tool                  | running                   |
+| running       | `TOOL_SUCCEEDED` / `ATTACK_SURFACE_RECORDED` / `OBSERVATION_ACCEPTED`                                         | path inside workspace; cited lines inside `reads`        | update State, `call_llm`                                 | running                   |
+| running       | `TOOL_FAILED`                                                                                                 | file binary or unreadable                                | send error back, `call_llm`                              | running                   |
+| running       | `LLM_OUTPUT_INVALID` / `PATH_DENIED` / `ATTACK_SURFACE_REJECTED` / `OBSERVATION_REJECTED` / `REPORT_REJECTED` | `llm_invalid_output_count < max_llm_invalid_outputs`     | send the reason back, `call_llm`                         | running                   |
+| running       | `LLM_RETRY`                                                                                                   | 429, 5xx or timeout; `llm_retry_count < max_llm_retries` | wait (exponential backoff), `call_llm`                   | running                   |
+| running       | `BUDGET_EXHAUSTED` / `ITERATION_LIMIT_REACHED` / `LLM_FAILED` / `LLM_INVALID_OUTPUT_LIMIT_REACHED`            | limit reached or permanent error                         | `write_report`                                           | reporting                 |
+| running       | `OBSERVATION_CAP_REACHED` / `REPORT_REQUESTED`                                                                | every attack surface section filled or `not_found`       | `write_report`                                           | reporting                 |
+| reporting     | `REPORT_WRITTEN`                                                                                              | `report.json` passes the schema                          | render `report.md`, log run end                          | done                      |
+| reporting     | `REPORT_WRITE_FAILED`                                                                                         | schema or write fails                                    | partial JSON (to stdout if the write fails), log run end | stopped                   |
+| any           | `UNKNOWN_EVENT`                                                                                               | —                                                        | `write_report`                                           | reporting (`fatal_error`) |
 
 `log_step` runs after every row, so each transition is in the trajectory.
+
+## 10. System Graph
+
+_How the parts work together. The LLM only proposes; code checks, runs and records everything._
+
+```mermaid
+flowchart TD
+    CLI["CLI: workspace, out, budget"] --> Start{"Start checks pass?"}
+    Start -- yes --> Loop["Agent loop<br/>PLAN → ACT → OBSERVE"]
+    Start -- no --> Report["Write report"]
+
+    Loop <-- "messages / one tool call" --> LLM["LLM provider"]
+    Loop <-- "list and read only" --> Repo[("Reviewed repository")]
+    Loop <-- "reads / updates" --> State["State"]
+    Loop -- "every step" --> Log[("trajectory.jsonl")]
+    Loop -- "stop_reason" --> Report
+
+    Report --> Files[("report.json, report.md")]
+    Files --> Check["Trace check: 15 system rules"]
+    Log --> Check
+```

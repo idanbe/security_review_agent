@@ -19,14 +19,13 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
-from jsonschema import Draft202012Validator
-
 from config import CONFIDENCE_LEVELS, MAX_OBSERVATIONS, RunConfig
 from feedback_loop import REJECTION_EVENTS, TRANSITION_TABLE
 from llm_provider import LLMError
 from post_tool_guardrail import CLOSING_TAG, DATA_NOTE
 from report import render_markdown, validate_report
 from state import SECTIONS
+from strict_model import validation_errors
 from tool_registry import get_tool_metadata
 
 Record = dict[str, Any]
@@ -84,7 +83,7 @@ def check_only_registered_tools_ran(run: FinishedRun) -> list[str]:
         metadata = get_tool_metadata(step["action"])
         if metadata is None:
             violations.append(f'{step["call_id"]}: ran unregistered tool {step["action"]}')
-        elif not Draft202012Validator(metadata["parameters"]).is_valid(step["inputs"]["args"]):
+        elif validation_errors(metadata["args_model"], step["inputs"]["args"]):
             violations.append(f'{step["call_id"]}: ran {step["action"]} with args that fail its schema')
     return violations
 

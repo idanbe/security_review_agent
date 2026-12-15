@@ -35,6 +35,7 @@ class LLMReply:
     input_tokens: int
     output_tokens: int
     extra_tool_calls: int = 0
+    model: str | None = None  # the model that answered; a router may pick another than we asked for
 
 
 class LLMError(Exception):
@@ -110,6 +111,7 @@ def _parse(data: dict[str, Any]) -> LLMReply:
         input_tokens=usage.get("prompt_tokens") or 0,
         output_tokens=usage.get("completion_tokens") or 0,
         extra_tool_calls=max(0, len(calls) - 1),
+        model=data.get("model"),
     )
 
 

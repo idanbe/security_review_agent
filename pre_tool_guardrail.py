@@ -3,7 +3,7 @@ Pre-Tool Guardrail
 
 The LLM proposes a tool call; this guardrail decides whether it runs. Check order:
   1. exists in registry        - an invented tool never runs
-  2. schema validation         - arguments match the tool's JSON schema exactly
+  2. schema validation         - arguments match the tool's pydantic model exactly
   3. paths inside workspace    - no absolute path, `..` escape or symlink pointing out
   4. attack surface grounding  - an entry cites lines the agent actually read
   5. observation rules         - at most 5, a valid confidence, cited lines actually read
@@ -16,15 +16,12 @@ Run: uv run pre_tool_guardrail.py
 
 from typing import Any
 
-from jsonschema import Draft202012Validator
-from jsonschema.exceptions import best_match
-
 from config import CONFIDENCE_LEVELS, MAX_OBSERVATIONS
 from state import AgentState
+from strict_model import validation_errors
 from tool_registry import get_tool_metadata
 from workspace import PathDenied, WorkspaceReader
 
-LINE_FIELDS = ("start_line", "end_line")
 ATTACK_SURFACE_ENTRY_FIELDS = ("summary", "path", "start_line", "end_line")
 
 Decision = dict[str, Any]
@@ -36,22 +33,11 @@ def _decision(allow: bool, reason: str, event: str) -> Decision:
 
 # --- individual checks ------------------------------------------------------------
 
-def validate_tool_args(tool_schema: dict, args: Any) -> str | None:
-    """Return a readable schema error, or None when the args are valid."""
-    error = best_match(Draft202012Validator(tool_schema).iter_errors(args))
-    if error is not None:
-        location = ".".join(str(part) for part in error.path) or "args"
-        return f"{location}: {error.message}"
-    for field_name in LINE_FIELDS:  # JSON Schema's "integer" also accepts 2.0
-        if field_name in args and type(args[field_name]) is not int:
-            return f"{field_name}: must be a whole number"
-    return None
-
-
 def find_denied_path(args: dict, reader: WorkspaceReader) -> str | None:
     """Return the PathDenied reason for the first path outside the workspace, else None."""
-    paths = [args["path"]] if "path" in args else []
-    paths += list(args.get("paths_checked", []))
+    # An optional argument may be missing or null; both mean "not given".
+    paths = [args["path"]] if args.get("path") is not None else []
+    paths += args.get("paths_checked") or []
     for path in paths:
         try:
             reader.resolve(path)
@@ -88,7 +74,7 @@ def check_not_found(state: AgentState, args: dict, reader: WorkspaceReader) -> D
 def check_attack_surface(state: AgentState, args: dict, reader: WorkspaceReader) -> Decision | None:
     if args.get("not_found"):
         return check_not_found(state, args, reader)
-    missing_fields = [name for name in ATTACK_SURFACE_ENTRY_FIELDS if name not in args]
+    missing_fields = [name for name in ATTACK_SURFACE_ENTRY_FIELDS if args.get(name) is None]
     if missing_fields:
         return _decision(False, f"missing fields: {missing_fields}", "ATTACK_SURFACE_REJECTED")
     if not is_grounded(state, args, reader):
@@ -127,9 +113,9 @@ def pre_tool_guardrail(state: AgentState, tool_call: dict, reader: WorkspaceRead
         return _decision(False, f"unknown_tool: {tool_name}", "LLM_OUTPUT_INVALID")
 
     # schema
-    schema_error = validate_tool_args(tool_metadata["parameters"], args)
-    if schema_error:
-        return _decision(False, f"schema: {schema_error}", "LLM_OUTPUT_INVALID")
+    schema_errors = validation_errors(tool_metadata["args_model"], args)
+    if schema_errors:
+        return _decision(False, f"schema: {'; '.join(schema_errors)}", "LLM_OUTPUT_INVALID")
 
     # workspace boundary
     denied_reason = find_denied_path(args, reader)

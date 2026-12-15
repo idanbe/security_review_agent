@@ -1,7 +1,7 @@
 """
 Feedback Loop - the one place that runs the agent
 
-    RUN -> (PLAN -> ACT -> OBSERVE)* -> DONE
+  RUN -> (PLAN -> ACT -> OBSERVE)* -> DONE
 
   PLAN     stop if the next LLM call would pass the budget or the iteration limit,
            otherwise the LLM proposes exactly one tool call
@@ -74,8 +74,10 @@ class AgentRun:
     sleep: Callable[[float], None]
     conversation: list[dict] = field(default_factory=list)
     logged_message_count: int = 0
-    llm_call_numbers: Iterator[int] = field(default_factory=lambda: itertools.count(1))
-    tool_call_numbers: Iterator[int] = field(default_factory=lambda: itertools.count(1))
+    llm_call_numbers: Iterator[int] = field(
+        default_factory=lambda: itertools.count(1))
+    tool_call_numbers: Iterator[int] = field(
+        default_factory=lambda: itertools.count(1))
 
 
 @dataclass
@@ -124,7 +126,7 @@ def next_call_estimate(messages: list[dict], config: RunConfig, tools: list[dict
 
     input_tokens counts the whole request: messages and the tools payload.
     """
-    # ponytail: chars/3 over-estimates on purpose (code runs ~3 chars/token); no tokenizer dependency
+
     input_tokens = (len(json.dumps(messages)) + len(json.dumps(tools))) // 3
     price = config.price_per_1k_tokens
     return (input_tokens * price["input"] + config.max_tokens_per_call * price["output"]) / 1000
@@ -160,7 +162,8 @@ def call_llm(run: AgentRun, messages: list[dict], llm_call_id: str) -> LLMReply 
         return None
 
     price = run.config.price_per_1k_tokens
-    cost = (reply.input_tokens * price["input"] + reply.output_tokens * price["output"]) / 1000
+    cost = (reply.input_tokens * price["input"] +
+            reply.output_tokens * price["output"]) / 1000
     retries = run.state.llm_retry_count
     run.state.iteration += 1
     run.state.cost_spent_usd += cost
@@ -168,7 +171,8 @@ def call_llm(run: AgentRun, messages: list[dict], llm_call_id: str) -> LLMReply 
     log_llm_call(run, llm_call_id, inputs, started, outcome="LLM_CALLED", retries=retries,
                  outputs={"tool": reply.tool_name, "args_raw": reply.args_raw, "content": reply.content,
                           "extra_tool_calls_dropped": reply.extra_tool_calls},
-                 input_tokens=reply.input_tokens, output_tokens=reply.output_tokens, cost_usd=cost)
+                 input_tokens=reply.input_tokens, output_tokens=reply.output_tokens, cost_usd=cost,
+                 model_answered=reply.model)
     apply_event(run.state, "LLM_CALLED", run.writer)
     return reply
 
@@ -177,7 +181,8 @@ def handle_llm_error(run: AgentRun, error: LLMError, llm_call_id: str, inputs: d
     """Retry a temporary error (rate limit, server error, timeout) with exponential backoff;
     a permanent one (bad key, bad request) or too many retries stops the run."""
     state = run.state
-    state.add_error("llm", error.status if error.status is not None else "timeout", error.message)
+    state.add_error(
+        "llm", error.status if error.status is not None else "timeout", error.message)
     should_retry = error.temporary and state.llm_retry_count < run.config.max_llm_retries
     if should_retry:
         state.llm_retry_count += 1
@@ -191,9 +196,10 @@ def handle_llm_error(run: AgentRun, error: LLMError, llm_call_id: str, inputs: d
 
 def log_llm_call(run: AgentRun, llm_call_id: str, inputs: dict, started: float, outcome: str,
                  retries: int, outputs: dict, input_tokens: int = 0, output_tokens: int = 0,
-                 cost_usd: float = 0.0) -> None:
+                 cost_usd: float = 0.0, model_answered: str | None = None) -> None:
     run.writer.log_step("call_llm", phase="plan", call_id=llm_call_id, prompt_version=run.prompt.version,
-                        prompt_sha256=run.prompt.sha256, inputs=inputs, outputs=outputs,
+                        prompt_sha256=run.prompt.sha256, model_requested=run.config.model,
+                        model_answered=model_answered, inputs=inputs, outputs=outputs,
                         retries=retries, outcome=outcome, input_tokens=input_tokens,
                         output_tokens=output_tokens, latency_ms=elapsed_ms(started), cost_usd=cost_usd)
 
@@ -245,7 +251,8 @@ def run_tool_call(run: AgentRun, tool_name: str, args: dict, tool_call_id: str) 
                            args=args, pre_check=pre_check)
 
     # Execute
-    event, raw_output = run_tool(tool_name, args, state, run.reader, tool_call_id)
+    event, raw_output = run_tool(
+        tool_name, args, state, run.reader, tool_call_id)
     state.pending_tool_call = None
 
     # Validate the output before it enters context
@@ -272,12 +279,14 @@ def observe(run: AgentRun, planned: PlannedAction, outcome: ToolOutcome) -> None
     run.writer.log_step(
         reply.tool_name or "invalid_tool_call", phase="observe",
         call_id=planned.tool_call_id, parent_call_id=planned.llm_call_id,
-        inputs={"tool": reply.tool_name, "args": planned.args if planned.args is not None else reply.args_raw},
+        inputs={"tool": reply.tool_name,
+                "args": planned.args if planned.args is not None else reply.args_raw},
         decision=outcome.pre_check, outputs=outcome.output_for_llm, outcome=outcome.event,
         post_guardrail_reason=post_check.get("reason"), post_guardrail_flags=post_check.get("flags", []))
 
     record_outcome(run, outcome, reply.tool_name)
-    send_feedback(run.conversation, reply, planned.args is not None, outcome.output_for_llm)
+    send_feedback(run.conversation, reply,
+                  planned.args is not None, outcome.output_for_llm)
 
 
 def record_outcome(run: AgentRun, outcome: ToolOutcome, tool_name: str | None) -> None:
@@ -286,7 +295,8 @@ def record_outcome(run: AgentRun, outcome: ToolOutcome, tool_name: str | None) -
         state.llm_invalid_output_count += 1
         state.add_error("validator", outcome.event, outcome.reason)
     elif outcome.event == "TOOL_FAILED":
-        state.add_error("tool", outcome.reason, f'{tool_name} {(outcome.args or {}).get("path")}')
+        state.add_error("tool", outcome.reason,
+                        f'{tool_name} {(outcome.args or {}).get("path")}')
     apply_event(state, outcome.event, run.writer)
     if (outcome.event in REJECTION_EVENTS
             and state.llm_invalid_output_count >= run.config.max_llm_invalid_outputs):
@@ -304,7 +314,8 @@ def send_feedback(conversation: list[dict], reply: LLMReply, args_are_valid: boo
         conversation.append({"role": "tool", "tool_call_id": reply.tool_call_id,
                              "content": json.dumps(output, ensure_ascii=False)})
         return
-    conversation.append({"role": "assistant", "content": reply.content or "(no content)"})
+    conversation.append(
+        {"role": "assistant", "content": reply.content or "(no content)"})
     if "error" in output:
         feedback = f"ERROR: {output['error']}. Reply with exactly one tool call."
     else:
@@ -317,7 +328,8 @@ def send_feedback(conversation: list[dict], reply: LLMReply, args_are_valid: boo
 def run_agent_loop(config: RunConfig, provider: LLMProvider, reader: WorkspaceReader,
                    writer: OutputWriter, state: AgentState,
                    sleep: Callable[[float], None] = time.sleep) -> AgentState:
-    run = AgentRun(config, provider, reader, writer, state, load_system_prompt(), sleep)
+    run = AgentRun(config, provider, reader, writer,
+                   state, load_system_prompt(), sleep)
 
     while state.status == "running":
         planned = plan(run)
@@ -343,6 +355,7 @@ def elapsed_ms(started: float) -> int:
 if __name__ == "__main__":
     import sys
 
-    from main import run_cli  # main.py owns .env loading, start checks, crash handling and exit codes
+    # main.py owns .env loading, start checks, crash handling and exit codes
+    from main import run_cli
 
     sys.exit(run_cli())
