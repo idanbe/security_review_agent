@@ -1,0 +1,8 @@
+{
+  "name": "node-notes-api",
+  "version": "1.0.0",
+  "description": "Tiny notes API",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "dependencies": { "better-sqlite3": "^11.8.1", "express": "^4.19.2", "jsonwebtoken": "^9.0.2" }
+}
