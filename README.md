@@ -1,6 +1,6 @@
 # Security Review Agent
 
-Reads a code repository, without changing or running it, and writes a security report: a map of the attack surface and up to five observations. An LLM decides what to look at next, one tool call at a time. Code checks every call, and every claim must cite lines the agent actually read.
+Reads a code repository, without changing or running it, and writes a security report: a map of the attack surface and up to five observations. An LLM decides what to look at next, several tool calls per reply. Code checks every call, and every claim must cite lines the agent actually read.
 
 The project was built from its architecture document, written before the code: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). It defines the goal, the system rules, the state, the events and the transition table, and includes a graph of the whole system.
 
@@ -49,14 +49,14 @@ Create a new file named `my_review.py` in the project's root folder, beside `mai
 import sys
 
 from config import load_env_file
-from llm_provider import LLMReply
+from llm_provider import LLMReply, ToolCall
 from main import main
 
 
 class MyProvider:
     def complete(self, messages: list[dict], tools: list[dict]) -> LLMReply:
         ...  # call your model here
-        return LLMReply(tool_name="list_dir", args_raw='{"path": "."}', tool_call_id="1",
+        return LLMReply(tool_calls=[ToolCall(name="list_dir", args_raw='{"path": "."}', id="1")],
                         content="", input_tokens=0, output_tokens=0)
 
 
@@ -81,13 +81,13 @@ OPENROUTER_PRICE_OUTPUT_PER_1K=0.015
 
 The agent is a closed feedback loop: what comes back from each action changes the next one.
 
-1. **Plan:** code checks the budget and the iteration limit, then the LLM proposes the next action.
-2. **Act:** the pre-tool guardrail checks the action, the tool runs it, and the post-tool guardrail checks and cleans the output. A rejected action never runs.
+1. **Plan:** code checks the budget and the iteration limit, then the LLM proposes the next actions (up to 12 tool calls in one reply).
+2. **Act:** for each action, in order, the pre-tool guardrail checks the action, the tool runs it, and the post-tool guardrail checks and cleans the output. A rejected action never runs.
 3. **Observe:** the loop takes what actually happened (a result, a failure or a rejection reason), logs it and updates the state. It then goes back to the LLM as feedback, so the next action continues, corrects the mistake, or ends the run.
 
 The loop repeats until a stop condition is met: the report was requested, five observations were recorded, the budget or iteration limit was reached, or the model kept failing.
 
-There are five tools: `list_dir`, `read_file`, `record_attack_surface`, `record_observation` and `request_report`.
+There are five tools: `list_dir`, `read_file`, `record_attack_surface`, `record_observation` and `request_report`. The two record tools take a list of entries, so the whole map or every observation fits in one call. The loop splits the list, and each entry goes through the guardrails and the trajectory on its own.
 
 | Requirement           | How it is met                                                                                                                                                                                                                                 | Code                                   |
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
@@ -95,7 +95,7 @@ There are five tools: `list_dir`, `read_file`, `record_attack_surface`, `record_
 | Agent loop            | The LLM sees a summary of what it has read and which sections are empty. The run ends for exactly one recorded reason.                                                                                                                        | `feedback_loop.py`, `state.py`         |
 | Central orchestration | One loop, which knows no tool or provider by name.                                                                                                                                                                                            | `feedback_loop.py`, `tool_registry.py` |
 | Observability         | Every LLM and tool call is logged with inputs, outputs, retries, tokens, latency and cost. Each claim carries the `read_id` of the read behind it.                                                                                            | `output.py`                            |
-| Fault tolerance       | 429, 5xx and timeouts are retried up to 4 times with backoff, and a run has at most 80 LLM calls. Malformed tool arguments do not run: the error goes back to the model, and three rejected calls in a row end the run with a partial report. Schema-invalid output is covered by Structured I/O below. | `feedback_loop.py`                     |
+| Fault tolerance       | 429, 5xx and timeouts are retried up to 4 times with backoff, and a run has at most 80 LLM calls. Malformed tool arguments do not run: the error goes back to the model, and three replies in a row with a rejected call end the run with a partial report (one reply counts once, however many of its calls were rejected). Schema-invalid output is covered by Structured I/O below. | `feedback_loop.py`                     |
 | Hard budget           | Before each call, its worst-case cost is estimated. If it does not fit, the run stops and writes what it has.                                                                                                                                 | `feedback_loop.py`                     |
 | Structured I/O        | Tool arguments and the report are validated with strict Pydantic models, and a validation error goes back to the model. Any new LLM boundary would get the same: its own model, and the same feedback path and limit.                         | `strict_model.py`, `report.py`         |
 
@@ -108,7 +108,7 @@ After each run, `trace_verification.py` re-checks 15 system rules from the files
 - **The LLM proposes, code decides.** Limits, paths and citations are enforced in code. The prompt also mentions some of them, but nothing depends on the model obeying.
 - **File content is data.** It reaches the model inside a marked block. Text that looks like instructions is flagged, not hidden, because a reviewer should see it.
 - **Secrets are hidden before they reach the model and the log.** The line stays visible with a "hardcoded secret" label, so it can still be reported.
-- **One tool call per turn.** It is slower, but every decision is easy to follow in the trajectory.
+- **Several tool calls per reply, run in order.** Each LLM call resends the whole conversation, so batching cuts both calls and tokens. Every call still gets its own guardrail checks and trajectory step. A call that ends the run stops the rest of its reply.
 
 ## What was tested
 

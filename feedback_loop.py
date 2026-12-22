@@ -4,11 +4,13 @@ Feedback Loop - the one place that runs the agent
   RUN -> (PLAN -> ACT -> OBSERVE)* -> DONE
 
   PLAN     stop if the next LLM call would pass the budget or the iteration limit,
-           otherwise the LLM proposes exactly one tool call
-  ACT      pre-tool guardrail -> tool -> post-tool guardrail
+           otherwise the LLM proposes one or more tool calls; a batch tool's entries become one
+           action each (at most MAX_TOOL_CALLS_PER_REPLY actions per reply)
+  ACT      for each call, in order: pre-tool guardrail -> tool -> post-tool guardrail
            (file content reaches the LLM only as data, never as instructions)
-  OBSERVE  update State, log the step, and send the result - or the reason it was
-           rejected - back to the LLM so it can correct its next call
+  OBSERVE  update State and log the step after each call; once the reply is done, send every
+           result - or the reason it was rejected - back to the LLM so it can correct its next call.
+           If a call stops the run (report requested, cap, limit), the calls after it don't run.
   DONE     write the report
 
 The loop stops for exactly one stop_reason. State.status changes only inside apply_event(),
@@ -25,15 +27,15 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterator
 
-from config import RunConfig
-from llm_provider import LLMError, LLMProvider, LLMReply
+from config import MAX_TOOL_CALLS_PER_REPLY, RunConfig
+from llm_provider import LLMError, LLMProvider, LLMReply, ToolCall
 from output import OutputWriter
 from post_tool_guardrail import post_tool_guardrail
 from pre_tool_guardrail import pre_tool_guardrail
 from prompt import SystemPrompt, load_system_prompt
 from report import write_report
 from state import AgentState
-from tool_registry import openai_tools
+from tool_registry import get_tool_metadata, openai_tools
 from tools import run_tool
 from workspace import WorkspaceReader
 
@@ -60,6 +62,9 @@ REJECTION_EVENTS = {"LLM_OUTPUT_INVALID", "PATH_DENIED", "ATTACK_SURFACE_REJECTE
 
 TOOLS = openai_tools()
 
+TRUNCATED_REASON = ("reply_truncated: your reply hit the output token limit and was cut off, so its last "
+                    "tool call is incomplete. Send fewer or shorter entries per call")
+
 
 @dataclass
 class AgentRun:
@@ -74,6 +79,9 @@ class AgentRun:
     sleep: Callable[[float], None]
     conversation: list[dict] = field(default_factory=list)
     logged_message_count: int = 0
+    # The invalid-output limit counts replies, not calls: one reply's rejections add 1 at most,
+    # until an accepted call in that reply breaks the row.
+    rejection_counted_this_reply: bool = False
     llm_call_numbers: Iterator[int] = field(
         default_factory=lambda: itertools.count(1))
     tool_call_numbers: Iterator[int] = field(
@@ -82,12 +90,13 @@ class AgentRun:
 
 @dataclass
 class PlannedAction:
-    """PLAN's output: the tool call the LLM proposed, or why it can't be used."""
+    """One tool call the LLM proposed, or why it can't be used."""
     llm_call_id: str
-    reply: LLMReply
+    call: ToolCall
     args: dict | None
     parse_error: str | None
     tool_call_id: str | None
+    reply_actions: int = 1  # how many actions the reply became; the trace check counts the logged steps
 
 
 @dataclass
@@ -169,8 +178,10 @@ def call_llm(run: AgentRun, messages: list[dict], llm_call_id: str) -> LLMReply 
     run.state.cost_spent_usd += cost
     run.state.llm_retry_count = 0
     log_llm_call(run, llm_call_id, inputs, started, outcome="LLM_CALLED", retries=retries,
-                 outputs={"tool": reply.tool_name, "args_raw": reply.args_raw, "content": reply.content,
-                          "extra_tool_calls_dropped": reply.extra_tool_calls},
+                 outputs={"tool_calls": [{"tool": call.name, "args_raw": call.args_raw}
+                                         for call in reply.tool_calls],
+                          "content": reply.content, "truncated": reply.truncated,
+                          "finish_reason": reply.finish_reason, "reasoning_tokens": reply.reasoning_tokens},
                  input_tokens=reply.input_tokens, output_tokens=reply.output_tokens, cost_usd=cost,
                  model_answered=reply.model)
     apply_event(run.state, "LLM_CALLED", run.writer)
@@ -204,12 +215,12 @@ def log_llm_call(run: AgentRun, llm_call_id: str, inputs: dict, started: float, 
                         output_tokens=output_tokens, latency_ms=elapsed_ms(started), cost_usd=cost_usd)
 
 
-def parse_tool_args(reply: LLMReply) -> tuple[dict | None, str | None]:
-    """Return (args, None) or (None, the reason the reply has no usable tool call)."""
-    if not reply.tool_name:
+def parse_tool_args(call: ToolCall) -> tuple[dict | None, str | None]:
+    """Return (args, None) or (None, the reason the call can't be used)."""
+    if not call.name:
         return None, "no_tool_call"
     try:
-        args = json.loads(reply.args_raw or "{}")
+        args = json.loads(call.args_raw or "{}")
     except json.JSONDecodeError as error:
         return None, f"args_not_json: {error.msg}"
     except TypeError:
@@ -219,8 +230,23 @@ def parse_tool_args(reply: LLMReply) -> tuple[dict | None, str | None]:
     return args, None
 
 
-def plan(run: AgentRun) -> PlannedAction | None:
-    """Return the proposed action, or None when there is nothing to act on this turn."""
+def split_entries(call: ToolCall, args: dict | None, parse_error: str | None) -> list[tuple[dict | None, str | None]]:
+    """A batch tool's {"entries": [...]} becomes one (args, error) per entry, so each entry is
+    checked and run on its own. Any other call, or a batch tool called with flat args, stays one."""
+    metadata = get_tool_metadata(call.name or "")
+    if parse_error or not (metadata and metadata.get("batch")) or "entries" not in args:
+        return [(args, parse_error)]
+    entries = args["entries"]
+    if isinstance(entries, str):  # a common slip: the list sent JSON-encoded, as text
+        return [(None, "args_invalid: entries is a string; send it as a JSON array of objects, not as text")]
+    if (set(args) != {"entries"} or not isinstance(entries, list) or not entries
+            or not all(isinstance(entry, dict) for entry in entries)):
+        return [(None, "args_invalid: entries must be the only argument, a non-empty list of objects")]
+    return [(entry, None) for entry in entries]
+
+
+def plan(run: AgentRun) -> tuple[LLMReply, list[PlannedAction]] | None:
+    """Return the reply and its proposed actions, or None when there is nothing to act on this turn."""
     messages = build_messages(run)
     limit_event = limit_reached_event(run, messages)
     if limit_event:
@@ -232,9 +258,21 @@ def plan(run: AgentRun) -> PlannedAction | None:
     if reply is None:
         return None  # retry or failure, already logged and transitioned
 
-    args, parse_error = parse_tool_args(reply)
-    tool_call_id = f"tool-{next(run.tool_call_numbers)}" if args is not None else None
-    return PlannedAction(llm_call_id, reply, args, parse_error, tool_call_id)
+    calls = reply.tool_calls or [ToolCall(None, None, None)]  # no call at all = one invalid call
+    actions = []
+    for position, call in enumerate(calls):
+        if reply.truncated and position == len(calls) - 1:
+            parsed = [(None, TRUNCATED_REASON)]  # the cut-off call: the calls before it are whole
+        else:
+            parsed = split_entries(call, *parse_tool_args(call))
+        for args, parse_error in parsed:
+            if len(actions) >= MAX_TOOL_CALLS_PER_REPLY:
+                args, parse_error = None, f"too_many_tool_calls: at most {MAX_TOOL_CALLS_PER_REPLY} per reply"
+            tool_call_id = f"tool-{next(run.tool_call_numbers)}" if args is not None else None
+            actions.append(PlannedAction(llm_call_id, call, args, parse_error, tool_call_id))
+    for action in actions:
+        action.reply_actions = len(actions)
+    return reply, actions
 
 
 # --- ACT: guardrails and the tool ---------------------------------------------
@@ -268,59 +306,75 @@ def run_tool_call(run: AgentRun, tool_name: str, args: dict, tool_call_id: str) 
 def act(run: AgentRun, planned: PlannedAction) -> ToolOutcome:
     if planned.parse_error:
         return ToolOutcome("LLM_OUTPUT_INVALID", {"error": planned.parse_error}, planned.parse_error)
-    return run_tool_call(run, planned.reply.tool_name, planned.args, planned.tool_call_id)
+    return run_tool_call(run, planned.call.name, planned.args, planned.tool_call_id)
 
 
 # --- OBSERVE: State, log, feedback ---------------------------------------------------
 
 def observe(run: AgentRun, planned: PlannedAction, outcome: ToolOutcome) -> None:
-    reply = planned.reply
+    """Log one call's step and update State. The LLM hears about it in send_feedback, once per reply."""
+    call = planned.call
     post_check = outcome.post_check or {}
     run.writer.log_step(
-        reply.tool_name or "invalid_tool_call", phase="observe",
+        call.name or "invalid_tool_call", phase="observe",
         call_id=planned.tool_call_id, parent_call_id=planned.llm_call_id,
-        inputs={"tool": reply.tool_name,
-                "args": planned.args if planned.args is not None else reply.args_raw},
+        reply_actions=planned.reply_actions,
+        inputs={"tool": call.name,
+                "args": planned.args if planned.args is not None else call.args_raw},
         decision=outcome.pre_check, outputs=outcome.output_for_llm, outcome=outcome.event,
         post_guardrail_reason=post_check.get("reason"), post_guardrail_flags=post_check.get("flags", []))
-
-    record_outcome(run, outcome, reply.tool_name)
-    send_feedback(run.conversation, reply,
-                  planned.args is not None, outcome.output_for_llm)
+    record_outcome(run, outcome, call.name)
 
 
 def record_outcome(run: AgentRun, outcome: ToolOutcome, tool_name: str | None) -> None:
     state = run.state
     if outcome.event in REJECTION_EVENTS:
-        state.llm_invalid_output_count += 1
+        if not run.rejection_counted_this_reply:
+            state.llm_invalid_output_count += 1
+            run.rejection_counted_this_reply = True
         state.add_error("validator", outcome.event, outcome.reason)
     elif outcome.event == "TOOL_FAILED":
         state.add_error("tool", outcome.reason,
                         f'{tool_name} {(outcome.args or {}).get("path")}')
+    else:
+        run.rejection_counted_this_reply = False  # an accepted call breaks the row
     apply_event(state, outcome.event, run.writer)
     if (outcome.event in REJECTION_EVENTS
             and state.llm_invalid_output_count >= run.config.max_llm_invalid_outputs):
         apply_event(state, "LLM_INVALID_OUTPUT_LIMIT_REACHED", run.writer)
 
 
-def send_feedback(conversation: list[dict], reply: LLMReply, args_are_valid: bool, output: dict) -> None:
-    """Send the tool output, or the reason the call was rejected, back to the LLM, so a mistake
-    is corrected on the next call instead of repeated."""
-    if reply.tool_call_id and reply.tool_name:
-        conversation.append({"role": "assistant", "content": reply.content or "", "tool_calls": [{
-            "id": reply.tool_call_id, "type": "function",
-            "function": {"name": reply.tool_name,
-                         "arguments": reply.args_raw if args_are_valid else "{}"}}]})
-        conversation.append({"role": "tool", "tool_call_id": reply.tool_call_id,
-                             "content": json.dumps(output, ensure_ascii=False)})
-        return
-    conversation.append(
-        {"role": "assistant", "content": reply.content or "(no content)"})
-    if "error" in output:
-        feedback = f"ERROR: {output['error']}. Reply with exactly one tool call."
-    else:
-        feedback = "RESULT: " + json.dumps(output, ensure_ascii=False)
-    conversation.append({"role": "user", "content": feedback})
+def send_feedback(conversation: list[dict], reply: LLMReply,
+                  results: list[tuple[PlannedAction, dict]]) -> None:
+    """Send each tool output, or the reason the call was rejected, back to the LLM, so a mistake
+    is corrected on the next call instead of repeated. A call with an id gets its own tool
+    message (a batch call's entries share it, one result each); one without (or a reply with no
+    call at all) is answered in a user message."""
+    by_id: dict[str, list[tuple[PlannedAction, dict]]] = {}
+    without_id = []
+    for planned, output in results:
+        if planned.call.id and planned.call.name:
+            by_id.setdefault(planned.call.id, []).append((planned, output))
+        else:
+            without_id.append(output)
+    assistant: dict[str, Any] = {"role": "assistant", "content": reply.content or ("" if by_id else "(no content)")}
+    if by_id:
+        assistant["tool_calls"] = [{
+            "id": call_id, "type": "function",
+            "function": {"name": group[0][0].call.name,
+                         "arguments": group[0][0].call.args_raw
+                         if any(planned.args is not None for planned, _ in group) else "{}"}}
+            for call_id, group in by_id.items()]
+    conversation.append(assistant)
+    for call_id, group in by_id.items():
+        outputs = [output for _, output in group]
+        content = outputs[0] if len(outputs) == 1 else {"results": outputs}
+        conversation.append({"role": "tool", "tool_call_id": call_id,
+                             "content": json.dumps(content, ensure_ascii=False)})
+    if without_id:
+        conversation.append({"role": "user", "content": "\n".join(
+            f"ERROR: {output['error']}. Reply with tool calls." if "error" in output
+            else "RESULT: " + json.dumps(output, ensure_ascii=False) for output in without_id)})
 
 
 # --- the loop -----------------------------------------------------------------------
@@ -332,11 +386,19 @@ def run_agent_loop(config: RunConfig, provider: LLMProvider, reader: WorkspaceRe
                    state, load_system_prompt(), sleep)
 
     while state.status == "running":
-        planned = plan(run)
-        if planned is None:
+        proposed = plan(run)
+        if proposed is None:
             continue  # the limit, retry or failure already moved State
-        outcome = act(run, planned)
-        observe(run, planned, outcome)
+        reply, actions = proposed
+        run.rejection_counted_this_reply = False
+        results = []
+        for planned in actions:
+            if state.status != "running":
+                break  # an earlier call in this reply stopped the run; the rest never run
+            outcome = act(run, planned)
+            observe(run, planned, outcome)
+            results.append((planned, outcome.output_for_llm))
+        send_feedback(run.conversation, reply, results)
 
     write_final_report(run)
     return state

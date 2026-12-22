@@ -25,7 +25,8 @@ DEFAULT_MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free"
 # "openrouter/free" is a router that picks a free model for each call
 FREE_MODEL_SUFFIXES = (":free", "openrouter/free")
 
-MAX_ITERATIONS = 80  # one file per call, so this also limits how many files a run can read
+MAX_ITERATIONS = 80  # LLM calls; each may carry up to MAX_TOOL_CALLS_PER_REPLY tool calls
+MAX_TOOL_CALLS_PER_REPLY = 12  # calls past this get an error back, so a reply stays bounded
 MAX_LLM_RETRIES = 4
 MAX_LLM_INVALID_OUTPUTS = 3
 MAX_TOKENS_PER_CALL = 8192
@@ -34,7 +35,7 @@ MAX_OBSERVATIONS = 5     # precision over recall: the report holds at most 5 fin
 # every finding must carry one of these
 CONFIDENCE_LEVELS = ("high", "medium", "low")
 MAX_LINES_PER_READ = 400
-SYSTEM_PROMPT_VERSION = "v1"  # prompts/system_prompt_v1.md
+SYSTEM_PROMPT_VERSION = "v2"  # prompts/system_prompt_v2.md
 
 
 @dataclass(frozen=True)

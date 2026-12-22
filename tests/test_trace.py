@@ -5,15 +5,11 @@ import json
 import os
 import time
 
-from helpers import BAD_ARGS, FULL_REVIEW, LIST_ROOT
+from helpers import BAD_ARGS, BATCHED_REVIEW, FULL_REVIEW, LIST_ROOT, batch, broken_rules
 from llm_provider import LLMError
 from trace_verification import load_trajectory, verify_run
 
 RATE_LIMITED = [LLMError(429, "rate")] * 10
-
-
-def broken_rules(result):
-    return {name for name, violations in verify_run(result.out, result.config).items() if violations}
 
 
 def step(change, **fields):
@@ -23,6 +19,17 @@ def step(change, **fields):
         change(steps, next(one for one in steps if all(one.get(name) == value for name, value in fields.items())))
         (result.out / "trajectory.jsonl").write_text("".join(json.dumps(one) + "\n" for one in steps))
     return tamper
+
+
+def renumbered(tamper):
+    """Tamper, then renumber the steps, so only a missing tool step can give the change away."""
+    def renumber(result):
+        tamper(result)
+        steps = load_trajectory(result.out)
+        for number, one in enumerate(steps, 1):
+            one["seq"] = number
+        (result.out / "trajectory.jsonl").write_text("".join(json.dumps(one) + "\n" for one in steps))
+    return renumber
 
 
 def report(change):
@@ -41,7 +48,7 @@ def config(**limits):
 
 
 def test_clean_runs_keep_every_rule(run):
-    for script in (FULL_REVIEW, RATE_LIMITED, [BAD_ARGS] * 3):
+    for script in (FULL_REVIEW, BATCHED_REVIEW, RATE_LIMITED, [BAD_ARGS] * 3, [batch(BAD_ARGS, BAD_ARGS)] * 3):
         assert broken_rules(run(script)) == set()
 
 
@@ -69,6 +76,7 @@ def test_every_broken_rule_is_caught(run, ws):
         ("report_consistent", FULL_REVIEW,
          lambda result: (result.out / "report.md").write_text("The code is perfectly safe.")),
         ("every_step_logged", FULL_REVIEW, step(lambda steps, one: steps.remove(one), action="list_dir")),
+        ("every_step_logged", BATCHED_REVIEW, renumbered(step(lambda steps, one: steps.remove(one), action="list_dir"))),
         ("file_content_wrapped_as_data", FULL_REVIEW,
          step(lambda steps, one: one["outputs"].update(content="line 1"), action="read_file")),
         ("workspace_unchanged", FULL_REVIEW,  # last: it leaves the workspace newer than any later run

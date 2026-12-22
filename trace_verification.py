@@ -198,22 +198,25 @@ def check_llm_retries_bounded(run: FinishedRun) -> list[str]:
 
 
 def check_invalid_outputs_bounded_and_fed_back(run: FinishedRun) -> list[str]:
-    """Rejected tool calls in a row stay within the limit, the run stops at it, and every
-    rejection reason reaches the LLM on its next call."""
+    """Replies with rejected tool calls in a row stay within the limit, the run stops at it, and
+    every rejection reason reaches the LLM on its next call. One reply's rejections count once,
+    until an accepted call in that reply breaks the row."""
     limit = run.config.max_llm_invalid_outputs
-    violations, rejections_in_a_row = [], 0
+    violations, rejections_in_a_row, counted_reply = [], 0, None
     for index, record in enumerate(run.trajectory):
         if record.get("phase") != "observe":
             continue
         if record.get("outcome") not in REJECTION_EVENTS:
             if record.get("outcome") != "TOOL_FAILED":
-                rejections_in_a_row = 0  # an accepted tool call breaks the row
+                rejections_in_a_row, counted_reply = 0, None  # an accepted tool call breaks the row
             continue
-        rejections_in_a_row += 1
-        if rejections_in_a_row > limit:
-            violations.append(f'{record["call_id"]}: {rejections_in_a_row} rejections in a row > max {limit}')
-        if rejections_in_a_row == limit and run.report.get("stop_reason") != "llm_invalid_output_limit":
-            violations.append(f'{record["call_id"]}: limit of {limit} reached but the run did not stop on it')
+        if record.get("parent_call_id") != counted_reply:  # a reply's rejections count once
+            counted_reply = record.get("parent_call_id")
+            rejections_in_a_row += 1
+            if rejections_in_a_row > limit:
+                violations.append(f'{record["call_id"]}: {rejections_in_a_row} rejections in a row > max {limit}')
+            if rejections_in_a_row == limit and run.report.get("stop_reason") != "llm_invalid_output_limit":
+                violations.append(f'{record["call_id"]}: limit of {limit} reached but the run did not stop on it')
         next_call = next((later for later in run.trajectory[index + 1:] if later.get("action") == "call_llm"), None)
         reason = str((record.get("outputs") or {}).get("error", ""))
         if next_call is not None and not reason_reached_llm(reason, next_call):
@@ -267,15 +270,23 @@ def check_report_consistent(run: FinishedRun) -> list[str]:
 
 
 def check_every_step_logged(run: FinishedRun) -> list[str]:
-    """Step numbers have no gaps, and every answered LLM call has exactly one tool step and vice versa."""
+    """Step numbers have no gaps, every answered LLM call has one tool step per action its reply
+    became, and every tool step belongs to an answered LLM call. Only the last call may have
+    fewer: a call in it can end the run, and the calls after that one never run."""
     violations = []
     sequence = [record.get("seq") for record in run.trajectory]
     if sequence != list(range(1, len(sequence) + 1)):
         violations.append("step numbers have gaps or are out of order")
-    answered_calls = {call["call_id"] for call in run.llm_calls() if call.get("outcome") == "LLM_CALLED"}
+    answered = [call["call_id"] for call in run.llm_calls() if call.get("outcome") == "LLM_CALLED"]
+    answered_calls = set(answered)
     steps_per_call = Counter(step.get("parent_call_id") for step in run.tool_steps())
-    violations += [f"{call_id}: {steps_per_call[call_id]} tool steps logged, expected 1"
-                   for call_id in sorted(answered_calls) if steps_per_call[call_id] != 1]
+    planned = {step.get("parent_call_id"): step.get("reply_actions") for step in run.tool_steps()}
+    for call_id in answered:
+        logged, expected = steps_per_call[call_id], planned.get(call_id)
+        if logged == 0:
+            violations.append(f"{call_id}: no tool step logged")
+        elif expected is not None and logged != expected and not (call_id == answered[-1] and logged < expected):
+            violations.append(f"{call_id}: {logged} tool steps logged, expected {expected}")
     violations += [f'{step.get("call_id")}: no answered LLM call {step.get("parent_call_id")}'
                    for step in run.tool_steps() if step.get("parent_call_id") not in answered_calls]
     return violations

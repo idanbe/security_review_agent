@@ -1,10 +1,12 @@
 """Whole runs with a scripted LLM: how a run ends and what it leaves on disk."""
 
+import dataclasses
 import json
 
 from config import MAX_TOKENS_PER_CALL, build_run_config, check_start
-from helpers import BAD_ARGS, FULL_REVIEW, LIST_ROOT, MAP_SECTIONS, OBSERVATION, tool_reply
-from llm_provider import LLMError, LLMReply, ScriptedProvider
+from helpers import (BAD_ARGS, BATCHED_REVIEW, FULL_REVIEW, LIST_ROOT, MAP_SECTIONS, OBSERVATION, batch,
+                     broken_rules, tool_reply)
+from llm_provider import LLMError, LLMReply, ScriptedProvider, ToolCall
 from main import main
 from output import OutputWriter
 from report import write_report
@@ -53,13 +55,66 @@ def test_temporary_llm_errors_are_retried_and_permanent_ones_are_not(run):
 
 
 def test_invalid_replies_are_explained_to_the_model_then_stop_the_run(run):
-    result = run([LLMReply(None, None, None, "looks fine", 50, 5), BAD_ARGS,
-                  LLMReply("read_file", "{not json", "c1", "", 50, 5)])
+    result = run([LLMReply([], "looks fine", 50, 5), BAD_ARGS,
+                  LLMReply([ToolCall("read_file", "{not json", "c1")], "", 50, 5)])
     assert result.state.stop_reason == "llm_invalid_output_limit"
     assert "no_tool_call" in result.provider.calls[1][-1]["content"]
     assert "schema:" in result.provider.calls[2][-1]["content"]
     # the limit counts replies in a row: a good one starts the count again
     assert run([BAD_ARGS, BAD_ARGS, LIST_ROOT, BAD_ARGS, BAD_ARGS]).state.stop_reason == "llm_failed"
+
+
+def test_one_reply_runs_many_tool_calls(run):
+    result = run(BATCHED_REVIEW)
+    assert result.state.stop_reason == "agent_finished" and len(result.provider.calls) == 2
+    assert len(result.state.observations) == 1 and not result.state.empty_sections()
+    second_call = result.provider.calls[1]
+    assert len(second_call[-3]["tool_calls"]) == 2  # one assistant message, then a tool message per call
+    assert [message["role"] for message in second_call[-2:]] == ["tool", "tool"]
+
+
+def test_calls_after_one_that_stops_the_run_do_not_run(run):
+    result = run([LIST_ROOT, tool_reply("read_file", path="app.py"),
+                  batch(*MAP_SECTIONS, tool_reply("request_report"), tool_reply("read_file", path="app.py"))])
+    assert result.state.stop_reason == "agent_finished" and len(result.state.reads) == 1
+
+
+def test_bad_calls_count_once_per_reply_and_too_many_calls_are_rejected(run):
+    three_bad = [batch(BAD_ARGS, BAD_ARGS, BAD_ARGS)] * 2  # 2 replies: under the limit of 3
+    assert run(three_bad).state.stop_reason == "llm_failed"  # the script ran out, the limit never hit
+    too_many = run([batch(*[tool_reply("list_dir", path=".") for _ in range(13)])])
+    assert "too_many_tool_calls" in too_many.provider.calls[-1][-1]["content"]
+    assert too_many.state.llm_invalid_output_count == 1
+
+
+def test_a_batch_tool_records_every_entry_and_checks_each_on_its_own(run):
+    sections = [json.loads(reply.tool_calls[0].args_raw) for reply in MAP_SECTIONS]
+    ungrounded = {**OBSERVATION, "end_line": 99}  # app.py has 10 lines: this entry alone is rejected
+    result = run([LIST_ROOT, tool_reply("read_file", path="app.py"),
+                  batch(tool_reply("record_attack_surface", entries=sections),
+                        tool_reply("record_observation", entries=[OBSERVATION, ungrounded]),
+                        tool_reply("request_report"))])
+    assert result.state.stop_reason == "agent_finished" and len(result.provider.calls) == 3
+    assert len(result.state.observations) == 1 and not result.state.empty_sections()
+    assert broken_rules(result) == set()
+    flat = run([LIST_ROOT, tool_reply("read_file", path="app.py"),
+                tool_reply("record_observation", entries=[OBSERVATION, ungrounded]),
+                tool_reply("record_observation", entries=[])])
+    feedback = [json.loads(message["content"]) for message in flat.provider.calls[3][-1:]]
+    assert len(feedback[0]["results"]) == 2 and "error" in feedback[0]["results"][1]  # one message per call
+    assert "entries must be" in flat.provider.calls[4][-1]["content"]
+    as_text = run([tool_reply("record_observation", entries=json.dumps([OBSERVATION]))])
+    assert "entries is a string" in as_text.provider.calls[1][-1]["content"]
+
+
+def test_a_cut_off_reply_runs_its_whole_calls_and_explains_the_cut_one(run):
+    cut = batch(tool_reply("read_file", path="app.py"), tool_reply("record_attack_surface"))
+    cut.truncated = True
+    result = run([LIST_ROOT, cut, dataclasses.replace(LLMReply([], "", 50, 5), truncated=True)])
+    assert len(result.state.reads) == 1  # the read before the cut ran
+    assert "reply_truncated" in result.provider.calls[2][-1]["content"]  # not "section: Field required"
+    assert "reply_truncated" in result.provider.calls[3][-1]["content"]  # a cut reply with no call at all
+    assert broken_rules(result) == set()
 
 
 def test_fifth_observation_ends_the_run(run):

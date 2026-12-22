@@ -27,15 +27,22 @@ OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 
 
 @dataclass
-class LLMReply:
-    tool_name: str | None
+class ToolCall:
+    name: str | None
     args_raw: str | None
-    tool_call_id: str | None
+    id: str | None
+
+
+@dataclass
+class LLMReply:
+    tool_calls: list[ToolCall]  # in the order the model sent them; the loop runs them in this order
     content: str
     input_tokens: int
     output_tokens: int
-    extra_tool_calls: int = 0
     model: str | None = None  # the model that answered; a router may pick another than we asked for
+    truncated: bool = False  # the reply hit max_tokens and was cut off: its last tool call is incomplete
+    finish_reason: str | None = None
+    reasoning_tokens: int = 0  # part of output_tokens the model spent thinking, if the provider says
 
 
 class LLMError(Exception):
@@ -69,7 +76,7 @@ class OpenRouterProvider:
         if not self._api_key:
             raise LLMError(401, "OPENROUTER_API_KEY not set")
         body = {"model": self.model, "messages": messages, "tools": tools,
-                "tool_choice": "auto", "max_tokens": self.max_tokens}
+                "tool_choice": "auto", "parallel_tool_calls": True, "max_tokens": self.max_tokens}
         request = urllib.request.Request(
             OPENROUTER_URL, data=json.dumps(body).encode(), method="POST",
             headers={"Authorization": f"Bearer {self._api_key}",
@@ -84,7 +91,10 @@ class OpenRouterProvider:
             raise LLMError(None, f"network or timeout: {type(network_error).__name__}") from None
         except json.JSONDecodeError:
             raise LLMError(502, "response is not JSON") from None
-        return _parse(data)
+        reply = _parse(data)
+        # Some providers end a cut-off reply with a finish_reason other than "length"
+        reply.truncated = reply.truncated or reply.output_tokens >= self.max_tokens
+        return reply
 
 
 def _parse(data: dict[str, Any]) -> LLMReply:
@@ -93,26 +103,30 @@ def _parse(data: dict[str, Any]) -> LLMReply:
         code = error.get("code") if isinstance(error.get("code"), int) else 502
         raise LLMError(code, str(error.get("message") or "provider error")[:200])
     try:
-        message = data["choices"][0]["message"]
+        choice = data["choices"][0]
+        message = choice["message"]
     except (KeyError, IndexError, TypeError):
         raise LLMError(502, "response has no choices") from None
     usage = data.get("usage") or {}
-    calls = message.get("tool_calls") or []
-    first = calls[0] if calls else {}
-    function = first.get("function") or {}
-    arguments = function.get("arguments")
-    if arguments is not None and not isinstance(arguments, str):
-        arguments = json.dumps(arguments)  # some providers send an object, not a string
     return LLMReply(
-        tool_name=function.get("name"),
-        args_raw=arguments,
-        tool_call_id=first.get("id"),
+        tool_calls=[_parse_tool_call(call) for call in message.get("tool_calls") or []],
         content=message.get("content") or "",
         input_tokens=usage.get("prompt_tokens") or 0,
         output_tokens=usage.get("completion_tokens") or 0,
-        extra_tool_calls=max(0, len(calls) - 1),
         model=data.get("model"),
+        truncated=choice.get("finish_reason") == "length",
+        finish_reason=choice.get("finish_reason"),
+        reasoning_tokens=(usage.get("completion_tokens_details") or {}).get("reasoning_tokens") or 0,
     )
+
+
+def _parse_tool_call(call: Any) -> ToolCall:
+    call = call if isinstance(call, dict) else {}
+    function = call.get("function") or {}
+    arguments = function.get("arguments")
+    if arguments is not None and not isinstance(arguments, str):
+        arguments = json.dumps(arguments)  # some providers send an object, not a string
+    return ToolCall(name=function.get("name"), args_raw=arguments, id=call.get("id"))
 
 
 class ScriptedProvider:

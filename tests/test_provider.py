@@ -31,11 +31,13 @@ def test_reply_is_parsed(monkeypatch):
         "choices": [{"message": {"content": None, "tool_calls": [
             {"id": "c1", "function": {"name": "list_dir", "arguments": '{"path": "."}'}},
             {"id": "c2", "function": {"name": "read_file", "arguments": "{}"}}]}}]})
-    assert (reply.tool_name, reply.args_raw, reply.tool_call_id) == ("list_dir", '{"path": "."}', "c1")
-    assert (reply.input_tokens, reply.output_tokens, reply.extra_tool_calls) == (100, 7, 1)
+    assert [(call.name, call.args_raw, call.id) for call in reply.tool_calls] == [
+        ("list_dir", '{"path": "."}', "c1"), ("read_file", "{}", "c2")]  # every call is kept, in order
+    assert (reply.input_tokens, reply.output_tokens) == (100, 7)
     assert reply.model == "vendor/picked:free"  # a router may pick another model than we asked for
+    assert reply.truncated is False
     sent = json.loads(requests[0].data)
-    assert (sent["model"], sent["max_tokens"]) == ("m:free", 100)
+    assert (sent["model"], sent["max_tokens"], sent["parallel_tool_calls"]) == ("m:free", 100, True)
 
 
 def test_errors_are_temporary_or_permanent_and_never_show_the_key(monkeypatch):
@@ -47,6 +49,24 @@ def test_errors_are_temporary_or_permanent_and_never_show_the_key(monkeypatch):
         error, _ = complete(monkeypatch, answer)
         assert isinstance(error, LLMError) and error.temporary is temporary, answer
         assert "sk-secret" not in str(error)
+
+
+def test_a_reply_cut_off_at_max_tokens_is_marked(monkeypatch):
+    reply, _ = complete(monkeypatch, {"choices": [{"finish_reason": "length", "message": {"tool_calls": [
+        {"id": "c1", "function": {"name": "record_attack_surface", "arguments": "{}"}}]}}]})
+    assert reply.truncated is True
+    # a provider that says "stop" but used every allowed token was cut off too (the limit here is 100)
+    reply, _ = complete(monkeypatch, {"usage": {"completion_tokens": 100, "completion_tokens_details": {
+        "reasoning_tokens": 90}}, "choices": [{"finish_reason": "stop", "message": {}}]})
+    assert (reply.truncated, reply.finish_reason, reply.reasoning_tokens) == (True, "stop", 90)
+
+
+def test_batch_tools_ask_for_a_list_of_entries():
+    from tool_registry import openai_tools
+    schemas = {tool["function"]["name"]: tool["function"]["parameters"] for tool in openai_tools()}
+    entries = schemas["record_observation"]["properties"]["entries"]
+    assert entries["type"] == "array" and "confidence" in entries["items"]["required"]
+    assert "entries" not in schemas["read_file"]["properties"]
 
 
 def test_missing_key_sends_nothing(monkeypatch):

@@ -7,6 +7,9 @@ None of them writes, deletes or executes anything - the reviewed repository is r
 Every caller MUST treat get_tool_metadata() == None as DENY. That is fail-closed:
 a tool the LLM invents has no entry, so it can never run.
 
+A tool marked "batch" takes {"entries": [args, ...]}: the LLM records many items in one call.
+The loop splits the list, and each entry is checked and run on its own against args_model.
+
 Run: uv run tool_registry.py
 """
 
@@ -70,16 +73,18 @@ TOOL_REGISTRY: dict[str, dict[str, Any]] = {
     },
     "record_attack_surface": {
         "description": (
-            "Record one attack surface entry, citing lines you already read: give summary, path, "
-            "start_line, end_line. Or mark the section as not found: give not_found=true and "
-            "paths_checked (the paths you looked at)."),
+            "Record attack surface entries, all sections in one call. Each entry cites lines you "
+            "already read: give section, summary, path, start_line, end_line. Or marks a section "
+            "as not found: give section, not_found=true and paths_checked (the paths you looked at)."),
         "args_model": RecordAttackSurfaceArgs,
+        "batch": True,
     },
     "record_observation": {
         "description": (
-            f"Record one security observation (max {MAX_OBSERVATIONS}), citing lines you already read. "
-            "confidence: high | medium | low."),
+            f"Record security observations (max {MAX_OBSERVATIONS} in all), all in one call, each citing "
+            "lines you already read. confidence: high | medium | low."),
         "args_model": RecordObservationArgs,
+        "batch": True,
     },
     "request_report": {
         "description": "Ask to finish. Accepted when every attack surface section is filled or not_found.",
@@ -93,11 +98,19 @@ def get_tool_metadata(name: str) -> dict[str, Any] | None:
     return TOOL_REGISTRY.get(name)
 
 
+def parameters_schema(meta: dict[str, Any]) -> dict[str, Any]:
+    schema = meta["args_model"].model_json_schema()
+    if not meta.get("batch"):
+        return schema
+    return {"type": "object", "additionalProperties": False, "required": ["entries"],
+            "properties": {"entries": {"type": "array", "minItems": 1, "items": schema}}}
+
+
 def openai_tools() -> list[dict[str, Any]]:
     """The registry in the OpenAI / OpenRouter `tools` format."""
     return [{"type": "function",
              "function": {"name": name, "description": meta["description"],
-                          "parameters": meta["args_model"].model_json_schema()}}
+                          "parameters": parameters_schema(meta)}}
             for name, meta in TOOL_REGISTRY.items()]
 
 
