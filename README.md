@@ -4,8 +4,6 @@ Point it at a code repository and get a short security report: a map of the atta
 
 An LLM decides which files to read. The agent only reads: it never changes, installs or runs the code it reviews. Every finding must cite lines the agent actually read, and every step is logged, so you can check any claim yourself.
 
-With the model in `.env.example`, a review of the small sample app takes 10 to 20 seconds and costs about $0.01 to $0.02.
-
 ## Before you start
 
 - **Your code is sent to a third party.** The files the agent reads go to [OpenRouter](https://openrouter.ai/) and to the company that hosts the model. Check that you are allowed to share the code, and read the host's data policy, especially for free models.
@@ -138,12 +136,32 @@ Look at the **Errors** section at the end of `report.md`.
 
 ## How it works
 
+The LLM only proposes. Code checks, runs and records everything.
+
+```mermaid
+flowchart TD
+    Start["You run it: workspace, out, budget"] --> Limits{"Budget and<br/>calls left?"}
+    Limits -- yes --> LLM["LLM asks to list, read,<br/>record a finding or finish"]
+    LLM --> Check{"Code checks<br/>the request"}
+    Check -- "not allowed: send the reason back" --> Limits
+    Check -- "list or read" --> Repo[("Your repository<br/>read only")]
+    Repo --> Hide["Hide secrets,<br/>mark the file as data"]
+    Hide --> Limits
+    Check -- "claim about lines it read" --> Save["Save to the map<br/>or the findings"]
+    Save --> Limits
+    Check -- "review complete" --> Report["Write the report"]
+    Limits -- no --> Report
+    Report --> Files[("report.md, report.json")]
+    Files --> Trace["Trace check:<br/>15 safety rules"]
+    Log[("trajectory.jsonl<br/>every step is logged")] --> Trace
+```
+
 1. The model asks to list folders and read files. Code checks each request and refuses any path outside the repository.
 2. Secrets are hidden, and the file is marked as data, so text inside it is not treated as instructions.
 3. The model records the attack surface map and its findings. Code rejects a claim about lines the agent did not read.
 4. The report is written, and a separate check confirms that the run kept all 15 safety rules. This is the `trace_check` line.
 
-The full design is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+This graph is simplified. The full design, with every state, event and rule, is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Change the code
 
