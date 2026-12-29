@@ -1,139 +1,165 @@
 # Security Review Agent
 
-Reads a code repository, without changing or running it, and writes a security report: a map of the attack surface and up to five observations. An LLM decides what to look at next, several tool calls per reply. Code checks every call, and every claim must cite lines the agent actually read.
+Point it at a code repository and get a short security report: a map of the attack surface and up to five findings, each with a file and line numbers.
 
-The project was built from its architecture document, written before the code: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). It defines the goal, the system rules, the state, the events and the transition table, and includes a graph of the whole system.
+An LLM decides which files to read. The agent only reads: it never changes, installs or runs the code it reviews. Every finding must cite lines the agent actually read, and every step is logged, so you can check any claim yourself.
 
-## Run it
+With the model in `.env.example`, a review of the small sample app takes 10 to 20 seconds and costs about $0.01 to $0.02.
 
-You need [uv](https://docs.astral.sh/uv/) and an [OpenRouter](https://openrouter.ai/) API key.
+## Before you start
+
+- **Your code is sent to a third party.** The files the agent reads go to [OpenRouter](https://openrouter.ai/) and to the company that hosts the model. Check that you are allowed to share the code, and read the host's data policy, especially for free models.
+- **Secret hiding is not complete.** Common secrets, such as passwords, API keys and private keys, are hidden before the code is sent. This works by pattern, so some can get through.
+- **It does not find everything.** Two runs on the same code can give different findings. Use it as a first look, not as a replacement for a security review.
+
+## Quick start
+
+You need:
+
+- Linux or macOS. On Windows, use WSL.
+- [uv](https://docs.astral.sh/uv/getting-started/installation/). It installs the right Python version and the dependencies for you.
+- An [OpenRouter API key](https://openrouter.ai/keys), with a little credit for the model in `.env.example`. There is also a [free option](#choose-a-model).
+
+**1. Get the code**
+
+```bash
+git clone https://github.com/idanbe/security_review_agent.git
+cd security_review_agent
+```
+
+**2. Add your key**
 
 ```bash
 cp .env.example .env
 ```
 
-Put your key in `.env` as `OPENROUTER_API_KEY`, then:
+Open `.env` and paste your key after `OPENROUTER_API_KEY=`. Git ignores this file, so the key stays on your computer.
+
+**3. Review the sample app**
 
 ```bash
-uv run main.py --workspace /path/to/repo --out ./review --budget 2.00
+uv run main.py --workspace test_repos/node-notes-api --out out/sample --budget 0.10
 ```
 
-`--out` is a **folder** and must be outside the reviewed repository. It will contain:
+When it ends, you see something like this:
 
-| File               | What it is                                                         |
-| ------------------ | ------------------------------------------------------------------ |
-| `report.json`      | the report, validated against a schema; the source of truth        |
-| `report.md`        | the same report rendered as Markdown                               |
-| `trajectory.jsonl` | every step of the run, written to disk before the next step starts |
+```
+status=done stop_reason=agent_finished observations=4 cost=$0.0134 out=/home/you/security_review_agent/out/sample
+trace_check: 15/15 rules held
+```
 
-To read the trajectory indented, one step after another:
+**4. Read the report**
+
+Open `out/sample/report.md`. The sample app has security issues planted on purpose. Compare your report with the list in [test_repos/ANSWER_KEY.md](test_repos/ANSWER_KEY.md).
+
+## Review your own project
 
 ```bash
-jq . review/trajectory.jsonl
+uv run main.py --workspace /path/to/your/repo --out out/my-project --budget 0.50
 ```
 
-[sample_run/](sample_run/) holds a complete run that cost $0.00. The tests run with `uv run pytest`.
+| Option | Meaning |
+| --- | --- |
+| `--workspace` | the repository to review |
+| `--out` | folder for the results. It must be outside the reviewed repository |
+| `--budget` | the most the run may spend, in USD. The run stops before a call that could pass it |
 
-### Choosing a model
+All three are required. A new run replaces the results in the same `--out` folder, so use a new folder to keep an old report.
 
-| Variable in `.env`                                                | Meaning                                                                                 |
-| ----------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| `OPENROUTER_API_KEY`                                              | your key                                                                                |
-| `OPENROUTER_MODEL`                                                | model id; `.env.example` uses `openrouter/free`, which picks a free model for each call |
-| `OPENROUTER_PRICE_INPUT_PER_1K`, `OPENROUTER_PRICE_OUTPUT_PER_1K` | USD per 1,000 tokens, required for a paid model                                         |
+For better coverage, run it two or three times with different `--out` folders and combine the findings. In a larger project, you can also point `--workspace` at one part of the code at a time, since a report holds at most five findings.
 
-If a variable is set both in `.env` and in your terminal, the value from `.env` is used. A paid model without prices is refused at the start, because the budget would mean nothing.
+## What you get
 
-### Plugging in your own provider
+| File | What it is |
+| --- | --- |
+| `report.md` | the report, for reading |
+| `report.json` | the same report, for other tools |
+| `trajectory.jsonl` | every step of the run: what the model asked for and what it saw |
 
-A provider is any class with one method, `complete(messages, tools) -> LLMReply`. Messages and tools use the OpenAI format. Raise `LLMError(status)` on failure, and the loop handles retries.
+To see a finished example, open [sample_run/report.md](sample_run/report.md).
 
-Create a new file named `my_review.py` in the project's root folder, beside `main.py`. No existing file changes:
+### Check a finding
 
-```python
-import sys
+Each finding gives a file, line numbers and a step id such as `tool-16`. Open the file at those lines to see the code. To see exactly what the agent read, use the command at the top of `report.md`. It needs [jq](https://jqlang.org/download/). Without jq, search `trajectory.jsonl` for `"call_id": "tool-16"`.
 
-from config import load_env_file
-from llm_provider import LLMReply, ToolCall
-from main import main
+### How the run ended
 
+`stop_reason` is printed at the end and written in the report.
 
-class MyProvider:
-    def complete(self, messages: list[dict], tools: list[dict]) -> LLMReply:
-        ...  # call your model here
-        return LLMReply(tool_calls=[ToolCall(name="list_dir", args_raw='{"path": "."}', id="1")],
-                        content="", input_tokens=0, output_tokens=0)
+| `stop_reason` | Meaning | Exit code |
+| --- | --- | --- |
+| `agent_finished` | the review is complete | 0 |
+| `observation_cap` | the review found five issues, the most a report can hold. There may be more | 0 |
+| `budget` | the next call could pass `--budget` | 2 |
+| `iteration_limit` | the run used all 80 model calls | 2 |
+| `llm_failed` | the model could not be reached. See the errors in the report | 2 |
+| `llm_invalid_output_limit` | the model sent too many invalid replies in a row | 2 |
+| `fatal_error` | the run could not start, or crashed | 2 |
 
+Exit code 1 means that no report was written.
 
-load_env_file()  # reads .env
-sys.exit(main(provider=MyProvider()))
+## Choose a model
+
+The model is set in `.env`:
+
+| Variable | Meaning |
+| --- | --- |
+| `OPENROUTER_API_KEY` | your key |
+| `OPENROUTER_MODEL` | a model id from [openrouter.ai/models](https://openrouter.ai/models). It must support tools. If empty, the free model below is used |
+| `OPENROUTER_PRICE_INPUT_PER_1K` | USD per 1,000 input tokens |
+| `OPENROUTER_PRICE_OUTPUT_PER_1K` | USD per 1,000 output tokens |
+
+**Set real prices for a paid model.** The budget is counted with these numbers, so a price that is too low lets the run spend more than `--budget`. OpenRouter lists prices per million tokens: divide by 1,000. If a model has several hosts, use the highest price.
+
+**Free option:** set these values and leave both prices empty.
+
+```
+OPENROUTER_MODEL=nvidia/nemotron-3.5-lightning:free
+OPENROUTER_PRICE_INPUT_PER_1K=
+OPENROUTER_PRICE_OUTPUT_PER_1K=
 ```
 
-Run it with the same arguments as `main.py`:
+It is slower: the sample app took 1.5 to 4 minutes in our tests. Free models can also be busy or disappear without notice.
 
-```bash
-uv run my_review.py --workspace /path/to/repo --out ./review --budget 2.00
-```
+## If something goes wrong
 
-If your provider costs money, open the `.env` file and fill in its price on these two lines, so the budget counts it:
+Look at the **Errors** section at the end of `report.md`.
 
-```
-OPENROUTER_PRICE_INPUT_PER_1K=0.003
-OPENROUTER_PRICE_OUTPUT_PER_1K=0.015
-```
+| You see | What to do |
+| --- | --- |
+| `OPENROUTER_API_KEY not set` | add your key to `.env` |
+| `HTTP 401` | the key is wrong or was revoked. Create a new one |
+| `HTTP 402` | your OpenRouter account needs credit |
+| `HTTP 404` | the model is not available. Choose another one in `.env` |
+| `HTTP 429` | the model is busy. Try again later or choose another one |
+| `price_missing_for_paid_model` | set both prices in `.env` |
+| `out_inside_workspace` | choose an `--out` folder outside the reviewed repository |
+| `workspace_not_a_directory` | check the path you gave to `--workspace` |
 
 ## How it works
 
-The agent is a closed feedback loop: what comes back from each action changes the next one.
+1. The model asks to list folders and read files. Code checks each request and refuses any path outside the repository.
+2. Secrets are hidden, and the file is marked as data, so text inside it is not treated as instructions.
+3. The model records the attack surface map and its findings. Code rejects a claim about lines the agent did not read.
+4. The report is written, and a separate check confirms that the run kept all 15 safety rules. This is the `trace_check` line.
 
-1. **Plan:** code checks the budget and the iteration limit, then the LLM proposes the next actions (up to 12 tool calls in one reply).
-2. **Act:** for each action, in order, the pre-tool guardrail checks the action, the tool runs it, and the post-tool guardrail checks and cleans the output. A rejected action never runs.
-3. **Observe:** the loop takes what actually happened (a result, a failure or a rejection reason), logs it and updates the state. It then goes back to the LLM as feedback, so the next action continues, corrects the mistake, or ends the run.
+The full design is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-The loop repeats until a stop condition is met: the report was requested, five observations were recorded, the budget or iteration limit was reached, or the model kept failing.
+## Change the code
 
-There are five tools: `list_dir`, `read_file`, `record_attack_surface`, `record_observation` and `request_report`. The two record tools take a list of entries, so the whole map or every observation fits in one call. The loop splits the list, and each entry goes through the guardrails and the trajectory on its own.
+Run the tests. They need no API key and cost nothing:
 
-| Requirement           | How it is met                                                                                                                                                                                                                                 | Code                                   |
-| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
-| Read-only workspace   | No tool writes, deletes or runs anything. Absolute paths, `..` escapes and symlinks pointing out are refused.                                                                                                                                 | `workspace.py`                         |
-| Agent loop            | The LLM sees a summary of what it has read and which sections are empty. The run ends for exactly one recorded reason.                                                                                                                        | `feedback_loop.py`, `state.py`         |
-| Central orchestration | One loop, which knows no tool or provider by name.                                                                                                                                                                                            | `feedback_loop.py`, `tool_registry.py` |
-| Observability         | Every LLM and tool call is logged with inputs, outputs, retries, tokens, latency and cost. Each claim carries the `read_id` of the read behind it.                                                                                            | `output.py`                            |
-| Fault tolerance       | 429, 5xx and timeouts are retried up to 4 times with backoff, and a run has at most 80 LLM calls. Malformed tool arguments do not run: the error goes back to the model, and three replies in a row with a rejected call end the run with a partial report (one reply counts once, however many of its calls were rejected). Schema-invalid output is covered by Structured I/O below. | `feedback_loop.py`                     |
-| Hard budget           | Before each call, its worst-case cost is estimated. If it does not fit, the run stops and writes what it has.                                                                                                                                 | `feedback_loop.py`                     |
-| Structured I/O        | Tool arguments and the report are validated with strict Pydantic models, and a validation error goes back to the model. Any new LLM boundary would get the same: its own model, and the same feedback path and limit.                         | `strict_model.py`, `report.py`         |
+```bash
+uv run pytest
+```
 
-After each run, `trace_verification.py` re-checks 15 system rules from the files on disk and prints the result, for example `trace_check: 15/15 rules held`.
+| To change | Edit |
+| --- | --- |
+| what the model is told | add `prompts/system_prompt_v4.md` and set `SYSTEM_PROMPT_VERSION` in [config.py](config.py) |
+| limits, such as findings per report | [config.py](config.py) |
+| which secrets are hidden | [post_tool_guardrail.py](post_tool_guardrail.py) |
+| the model provider | write a class with a `complete(messages, tools)` method, as described in [llm_provider.py](llm_provider.py), and pass it to `main(provider=...)` |
 
-## Main choices
+## License
 
-- **OpenRouter.** It is free, supports tool calls, and reaches many models through one OpenAI-style API, so changing model is one line in `.env`.
-- **Plain Python, not LangGraph.** I debated between the two and chose plain Python. There is one loop with three steps, so a graph framework would add a dependency and hide the part that matters most. In plain Python, every step, limit and state change is visible in one file.
-- **The LLM proposes, code decides.** Limits, paths and citations are enforced in code. The prompt also mentions some of them, but nothing depends on the model obeying.
-- **File content is data.** It reaches the model inside a marked block. Text that looks like instructions is flagged, not hidden, because a reviewer should see it.
-- **Secrets are hidden before they reach the model and the log.** The line stays visible with a "hardcoded secret" label, so it can still be reported.
-- **Several tool calls per reply, run in order.** Each LLM call resends the whole conversation, so batching cuts both calls and tokens. Every call still gets its own guardrail checks and trajectory step. A call that ends the run stops the rest of its reply.
-
-## What was tested
-
-- **Automated tests** cover the main safety rules and full runs with a scripted model.
-- **Live runs** used a small Node.js project written for this purpose: [test_repos/node-notes-api](test_repos/node-notes-api).
-- **Results vary between runs.** A free model can miss an issue it found in the previous run. The sample run found every planted issue; some other runs did not.
-- **A stronger model was tried once.** With the same prompt and code, Claude Opus 5.5 found a missing ownership check (any logged-in user could read or delete another user's notes) that the free model had missed. After the prompt was improved, the free model found it too. The Opus run cost $0.34, the only money spent on the project.
-
-## Not finished
-
-Because of the 8-hour limit, I did not have time to:
-
-- **Test on projects in different languages.** The final version was tested on one project only, in Node.js.
-- **Review the code in depth.**
-- **Write the extension memo.**
-
-## With another week
-
-1. Spend more time on the architecture design.
-2. Spend more time cleaning up and organizing the code.
-3. Add a second pass that tries to disprove each observation before it enters the report.
-4. Test different models, system prompt versions, and projects that use different frameworks.
-5. Reduce token use: cache the fixed part of the prompt, and trim old file content from the conversation, so larger repositories fit.
+[MIT](LICENSE)

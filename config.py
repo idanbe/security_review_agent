@@ -21,7 +21,7 @@ from dotenv import load_dotenv
 
 ENV_FILE = Path(__file__).parent / ".env"  # found from any working directory
 
-DEFAULT_MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free"
+DEFAULT_MODEL = "nvidia/nemotron-3.5-lightning:free"
 # "openrouter/free" is a router that picks a free model for each call
 FREE_MODEL_SUFFIXES = (":free", "openrouter/free")
 
