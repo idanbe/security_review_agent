@@ -25,7 +25,12 @@ uv run main.py --workspace /path/to/repo --out ./review --budget 2.00
 | `report.json`      | the report, validated against a schema; the source of truth        |
 | `report.md`        | the same report rendered as Markdown                               |
 | `trajectory.jsonl` | every step of the run, written to disk before the next step starts |
-| `trajectory.json`  | the same steps, indented for reading                               |
+
+To read the trajectory indented, one step after another:
+
+```bash
+jq . review/trajectory.jsonl
+```
 
 [sample_run/](sample_run/) holds a complete run that cost $0.00. The tests run with `uv run pytest`.
 

@@ -27,7 +27,7 @@ def test_full_review_through_the_cli(ws, tmp_path, capsys):
     markdown = (out / "report.md").read_text()
     assert "`app.py:2-4`" in markdown and "Not found. Checked: app.py" in markdown
     steps = [json.loads(line) for line in (out / "trajectory.jsonl").read_text().splitlines()]
-    assert steps == json.loads((out / "trajectory.json").read_text()) and steps[-1]["to"] == "done"
+    assert steps[-1]["to"] == "done"
     first_call, second_call = [step for step in steps if step["action"] == "call_llm"][:2]
     assert "system_prompt" in first_call["inputs"] and "system_prompt" not in second_call["inputs"]
     assert json.loads(provider.calls[2][-1]["content"])["content"].startswith("<file_content>")

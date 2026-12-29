@@ -20,6 +20,11 @@ The earlier sample, from before batching, made 28 LLM calls (one tool call each)
 | `report.json` | the structured report, the source of truth |
 | `report.md` | the same report rendered as Markdown |
 | `trajectory.jsonl` | the full log, one step per line |
-| `trajectory.json` | the same log, indented for reading |
+
+To read the trajectory indented, one step after another:
+
+```bash
+jq . sample_run/trajectory.jsonl
+```
 
 To trace an observation, take its `read_id` from `report.json` (for example `tool-16`) and search for it in the trajectory.

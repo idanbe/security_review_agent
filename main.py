@@ -42,7 +42,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Static security review of a code repository.")
     parser.add_argument("--workspace", required=True, help="repository to review (read-only)")
     parser.add_argument("--out", required=True,
-                        help="output folder outside the workspace, for report.json, report.md, trajectory.jsonl, trajectory.json")
+                        help="output folder outside the workspace, for report.json, report.md, trajectory.jsonl")
     parser.add_argument("--budget", required=True, type=float, help="hard spending limit in USD")
     return parser.parse_args(argv)
 
@@ -118,11 +118,6 @@ def main(argv: list[str] | None = None, provider: LLMProvider | None = None) -> 
         start_run(config, state, writer, provider)
     except (Exception, KeyboardInterrupt) as crash:
         report_crash(state, writer, crash)
-
-    try:
-        writer.write_readable_trajectory()
-    except (OSError, ValueError) as copy_error:  # only a copy: trajectory.jsonl still has every step
-        print(f"trajectory.json not written ({type(copy_error).__name__}: {copy_error})")
 
     print(f"status={state.status} stop_reason={state.stop_reason} "
           f"observations={len(state.observations)} cost=${state.cost_spent_usd:.4f} out={config.out_path}")

@@ -48,6 +48,9 @@ def test_secret_values_are_hidden_but_the_line_stays():
     for line, secret in [
         ("const JWT_SECRET = 'supersecret123';", "supersecret123"),
         ("DB_PWD=hunter22x", "hunter22x"),
+        ("DB_PASSWORD=S3cr3t!x(9", "S3cr3t!x(9"),  # a bracket alone does not make it code
+        ('API_KEY = b64decode("c2VjcmV0MTIz")', "c2VjcmV0MTIz"),  # a call, but the literal is the secret
+        ('API_KEY = os.getenv("API_KEY","hunter22x")', "hunter22x"),  # a hardcoded fallback
         ("key = 'sk-or-v1-0123456789abcdefghijklmnop'", "sk-or-v1-0123456789"),
         ("id: AKIAABCDEFGHIJKLMNOP", "AKIAABCDEFGHIJKLMNOP"),
         ("passwordHash: hashPassword('admin123')", "admin123"),
@@ -65,6 +68,11 @@ def test_lines_without_a_secret_are_not_hidden():
     for line in ('"jsonwebtoken": "^9.0.2"',
                  "passwordHash = crypto.createHash('sha256').update(password)",
                  'password = os.getenv("DB_PASSWORD")',
+                 'SECRET_KEY = os.environ["SECRET_KEY"]',
+                 "API_KEY = os.getenv('API_KEY')",
+                 'API_KEY = os.environ.get("API_KEY")',
+                 "API_KEY = process.env.API_KEY;",
+                 "TOKEN = load_token()",
                  'password = request.form["password"]'):
         check = shown_to_model(line)
         assert line in check["sanitized_output"]["content"] and check["flags"] == [], line

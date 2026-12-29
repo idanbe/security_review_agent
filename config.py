@@ -35,7 +35,7 @@ MAX_OBSERVATIONS = 5     # precision over recall: the report holds at most 5 fin
 # every finding must carry one of these
 CONFIDENCE_LEVELS = ("high", "medium", "low")
 MAX_LINES_PER_READ = 400
-SYSTEM_PROMPT_VERSION = "v2"  # prompts/system_prompt_v2.md
+SYSTEM_PROMPT_VERSION = "v3"  # prompts/system_prompt_v3.md
 
 
 @dataclass(frozen=True)

@@ -3,7 +3,7 @@ OutputWriter - the only code that writes to the output folder
 
 Appends one record per step to trajectory.jsonl and writes reports atomically.
 log_step fsyncs before returning, so a step is on disk before the next one runs and a crash loses nothing.
-trajectory.json is an indented copy for people, written once when the run ends.
+To read it indented: jq . trajectory.jsonl
 
 Run: uv run output.py
 """
@@ -22,7 +22,6 @@ class OutputWriter:
         self.run_id = run_id
         self.trajectory_path = self.out_dir / "trajectory.jsonl"
         self.trajectory_path.write_text("")
-        (self.out_dir / "trajectory.json").unlink(missing_ok=True)  # an earlier run's copy
         self._sequence = 0
 
     def log_step(self, action: str, **data: Any) -> None:
@@ -33,12 +32,6 @@ class OutputWriter:
             trajectory_file.write(json.dumps(record, ensure_ascii=False, default=str) + "\n")
             trajectory_file.flush()
             os.fsync(trajectory_file.fileno())
-
-    def write_readable_trajectory(self) -> None:
-        """Copy trajectory.jsonl to an indented JSON list that an editor can fold and expand."""
-        lines = self.trajectory_path.read_text(encoding="utf-8").split("\n")
-        steps = [json.loads(line) for line in lines if line]
-        self.write_atomic("trajectory.json", json.dumps(steps, indent=2, ensure_ascii=False))
 
     def write_atomic(self, name: str, text: str) -> None:
         temporary_path = self.out_dir / f"{name}.tmp"

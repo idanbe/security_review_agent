@@ -68,9 +68,14 @@ SECRET_HASH_CALL_PATTERN = re.compile(
     r"""(?!(?:sha|ripemd|blake)\d*[a-z]?-?\d*\2)([^"']{6,})\2""")
 PRIVATE_KEY_BEGIN = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")
 PRIVATE_KEY_END = re.compile(r"-----END [A-Z ]*PRIVATE KEY-----")
+# Code that reads a secret from elsewhere, so there is no literal to hide: os.environ["API_KEY"], process.env.API_KEY,
+# load_token(). A quoted argument is allowed only in an environment lookup: in b64decode("...") it is the secret itself.
+SECRET_LOOKUP = (r"""(?:(?:(?:os\.)?(?:environ(?:\.get)?|getenv)|process\.env|env)[\[(]["']\w+["'][\])]"""
+                 r"""|process\.env\.\w+|[A-Za-z_][\w.]*\([^"']*\));?\s*$""")
 # A .env style line with an unquoted value: API_KEY=abc123 (quoted values are handled above)
 DOTENV_SECRET_PATTERN = re.compile(
-    r"^(\s*[A-Z0-9_]*(?:PASS|PWD|SECRET|KEY|TOKEN)[A-Z0-9_]*\s*=\s*)([^\s\"'\[]\S{5,})\s*$")
+    r"^(\s*[A-Z0-9_]*(?:PASS|PWD|SECRET|KEY|TOKEN)[A-Z0-9_]*\s*=\s*)"
+    rf"(?!{SECRET_LOOKUP})" r"([^\s\"'\[]\S{5,})\s*$")
 
 
 def find_missing_keys(tool_name: str, output: Any) -> str | None:
