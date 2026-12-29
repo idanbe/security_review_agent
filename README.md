@@ -1,14 +1,16 @@
 # Security Review Agent
 
-Point it at a code repository and get a short security report: a map of the attack surface and up to five findings, each with a file and line numbers.
+This tool reads a code repository and writes a short security report. The report has a map of the attack surface and up to five findings, each with a file and line numbers.
 
-An LLM decides which files to read. The agent only reads: it never changes, installs or runs the code it reviews. Every finding must cite lines the agent actually read, and every step is logged, so you can check any claim yourself.
+An LLM picks which files to read. The agent never changes, installs or runs the code it reviews. Each finding has to cite lines the agent read, and the log keeps every step, so you can check a claim yourself.
 
 ## Before you start
 
-- **Your code is sent to a third party.** The files the agent reads go to [OpenRouter](https://openrouter.ai/) and to the company that hosts the model. Check that you are allowed to share the code, and read the host's data policy, especially for free models.
-- **Secret hiding is not complete.** Common secrets, such as passwords, API keys and private keys, are hidden before the code is sent. This works by pattern, so some can get through.
-- **It does not find everything.** Two runs on the same code can give different findings. Use it as a first look, not as a replacement for a security review.
+**Your code is sent to a third party.** The files the agent reads go to [OpenRouter](https://openrouter.ai/) and to the company that hosts the model. Make sure you are allowed to share the code, and read the host's data policy first, especially for free models.
+
+The agent hides common secrets, such as passwords, API keys and private keys, before it sends a file. It finds them by pattern, so some can get through.
+
+It also misses things, and two runs on the same code can give different findings. Treat the report as a first look. You still need a proper security review.
 
 ## Quick start
 
@@ -16,7 +18,7 @@ You need:
 
 - Linux or macOS. On Windows, use WSL.
 - [uv](https://docs.astral.sh/uv/getting-started/installation/). It installs the right Python version and the dependencies for you.
-- An [OpenRouter API key](https://openrouter.ai/keys), with a little credit for the model in `.env.example`. There is also a [free option](#choose-a-model).
+- An [OpenRouter API key](https://openrouter.ai/keys), with a little credit for the model in `.env.example`. You can also use a [free model](#choose-a-model).
 
 **1. Get the code**
 
@@ -31,7 +33,7 @@ cd security_review_agent
 cp .env.example .env
 ```
 
-Open `.env` and paste your key after `OPENROUTER_API_KEY=`. Git ignores this file, so the key stays on your computer.
+Open `.env` and paste your key after `OPENROUTER_API_KEY=`. Git ignores this file, so you won't commit the key by mistake.
 
 **3. Review the sample app**
 
@@ -39,7 +41,7 @@ Open `.env` and paste your key after `OPENROUTER_API_KEY=`. Git ignores this fil
 uv run main.py --workspace test_repos/node-notes-api --out out/sample --budget 0.10
 ```
 
-When it ends, you see something like this:
+At the end it prints something like this:
 
 ```
 status=done stop_reason=agent_finished observations=4 cost=$0.0134 out=/home/you/security_review_agent/out/sample
@@ -48,7 +50,7 @@ trace_check: 15/15 rules held
 
 **4. Read the report**
 
-Open `out/sample/report.md`. The sample app has security issues planted on purpose. Compare your report with the list in [test_repos/ANSWER_KEY.md](test_repos/ANSWER_KEY.md).
+Open `out/sample/report.md`. We planted security issues in the sample app, so you can compare your report with the list in [test_repos/ANSWER_KEY.md](test_repos/ANSWER_KEY.md).
 
 ## Review your own project
 
@@ -59,12 +61,12 @@ uv run main.py --workspace /path/to/your/repo --out out/my-project --budget 0.50
 | Option | Meaning |
 | --- | --- |
 | `--workspace` | the repository to review |
-| `--out` | folder for the results. It must be outside the reviewed repository |
-| `--budget` | the most the run may spend, in USD. The run stops before a call that could pass it |
+| `--out` | folder for the results, outside the reviewed repository |
+| `--budget` | the most the run may spend, in USD. It stops before a call that could go over |
 
-All three are required. A new run replaces the results in the same `--out` folder, so use a new folder to keep an old report.
+You need all three. A new run overwrites the results in its `--out` folder, so pick a new folder if you want to keep the old report.
 
-For better coverage, run it two or three times with different `--out` folders and combine the findings. In a larger project, you can also point `--workspace` at one part of the code at a time, since a report holds at most five findings.
+One run can miss issues that another run finds, so run it two or three times with different `--out` folders and combine the findings. A report holds five findings at most. In a larger project, point `--workspace` at one part of the code at a time.
 
 ## What you get
 
@@ -74,31 +76,31 @@ For better coverage, run it two or three times with different `--out` folders an
 | `report.json` | the same report, for other tools |
 | `trajectory.jsonl` | every step of the run: what the model asked for and what it saw |
 
-To see a finished example, open [sample_run/report.md](sample_run/report.md).
+[sample_run/report.md](sample_run/report.md) is a finished example.
 
 ### Check a finding
 
-Each finding gives a file, line numbers and a step id such as `tool-16`. Open the file at those lines to see the code. To see exactly what the agent read, use the command at the top of `report.md`. It needs [jq](https://jqlang.org/download/). Without jq, search `trajectory.jsonl` for `"call_id": "tool-16"`.
+Each finding gives a file, line numbers and a step id such as `tool-16`. Open the file at those lines to see the code. The command at the top of `report.md` prints what the agent read in that step. It needs [jq](https://jqlang.org/download/). If you don't have jq, search `trajectory.jsonl` for `"call_id": "tool-16"`.
 
 ### How the run ended
 
-`stop_reason` is printed at the end and written in the report.
+The run prints a `stop_reason` when it ends, and the report has it too.
 
 | `stop_reason` | Meaning | Exit code |
 | --- | --- | --- |
 | `agent_finished` | the review is complete | 0 |
-| `observation_cap` | the review found five issues, the most a report can hold. There may be more | 0 |
+| `observation_cap` | the report is full, with five findings. There may be more issues | 0 |
 | `budget` | the next call could pass `--budget` | 2 |
 | `iteration_limit` | the run used all 80 model calls | 2 |
 | `llm_failed` | the model could not be reached. See the errors in the report | 2 |
 | `llm_invalid_output_limit` | the model sent too many invalid replies in a row | 2 |
 | `fatal_error` | the run could not start, or crashed | 2 |
 
-Exit code 1 means that no report was written.
+If the exit code is 1, the run could not write a report.
 
 ## Choose a model
 
-The model is set in `.env`:
+Set the model in `.env`:
 
 | Variable | Meaning |
 | --- | --- |
@@ -107,9 +109,9 @@ The model is set in `.env`:
 | `OPENROUTER_PRICE_INPUT_PER_1K` | USD per 1,000 input tokens |
 | `OPENROUTER_PRICE_OUTPUT_PER_1K` | USD per 1,000 output tokens |
 
-**Set real prices for a paid model.** The budget is counted with these numbers, so a price that is too low lets the run spend more than `--budget`. OpenRouter lists prices per million tokens: divide by 1,000. If a model has several hosts, use the highest price.
+For a paid model, enter its real prices. The agent uses them to count what it spends, so if they are too low, the run can cost more than `--budget`. OpenRouter lists prices per million tokens, so divide them by 1,000. If several hosts offer the model, use the highest price.
 
-**Free option:** set these values and leave both prices empty.
+To use a free model, set this and leave both prices empty:
 
 ```
 OPENROUTER_MODEL=nvidia/nemotron-3.5-lightning:free
@@ -117,11 +119,11 @@ OPENROUTER_PRICE_INPUT_PER_1K=
 OPENROUTER_PRICE_OUTPUT_PER_1K=
 ```
 
-It is slower: the sample app took 1.5 to 4 minutes in our tests. Free models can also be busy or disappear without notice.
+This one is slower. The sample app took 1.5 to 4 minutes in our tests. Free models are sometimes busy, and they can disappear without notice.
 
 ## If something goes wrong
 
-Look at the **Errors** section at the end of `report.md`.
+The errors are listed at the end of `report.md`. If the run could not write a report, they are printed in the terminal.
 
 | You see | What to do |
 | --- | --- |
@@ -136,7 +138,7 @@ Look at the **Errors** section at the end of `report.md`.
 
 ## How it works
 
-The LLM only proposes. Code checks, runs and records everything.
+The LLM asks for each step. The code decides whether to allow it, runs it and logs it.
 
 ```mermaid
 flowchart TD
@@ -156,16 +158,16 @@ flowchart TD
     Log[("trajectory.jsonl<br/>every step is logged")] --> Trace
 ```
 
-1. The model asks to list folders and read files. Code checks each request and refuses any path outside the repository.
-2. Secrets are hidden, and the file is marked as data, so text inside it is not treated as instructions.
-3. The model records the attack surface map and its findings. Code rejects a claim about lines the agent did not read.
-4. The report is written, and a separate check confirms that the run kept all 15 safety rules. This is the `trace_check` line.
+1. The model asks to list folders and read files. The code checks each request and refuses any path outside the repository.
+2. Before the model sees a file, the code hides secrets in it and marks it as data. The model is told not to follow instructions inside it.
+3. The model records the attack surface map and its findings. The code rejects a claim about lines the agent did not read.
+4. The code writes the report. A separate check then goes over the run and prints how many of the 15 safety rules held, in the `trace_check` line.
 
-This graph is simplified. The full design, with every state, event and rule, is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+The graph leaves out some details. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) has the full design, with every state, event and rule.
 
 ## Change the code
 
-Run the tests. They need no API key and cost nothing:
+The tests don't need an API key and don't cost anything:
 
 ```bash
 uv run pytest
