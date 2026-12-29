@@ -27,4 +27,8 @@ To read the trajectory indented, one step after another:
 jq . sample_run/trajectory.jsonl
 ```
 
-To trace an observation, take its `read_id` from `report.json` (for example `tool-16`) and search for it in the trajectory.
+To trace an observation, take its step id from the report (for example `tool-16`). It is the `call_id` of the step that read the cited lines:
+
+```bash
+jq -r 'select(.call_id == "tool-16").outputs.content' sample_run/trajectory.jsonl
+```

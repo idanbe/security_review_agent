@@ -28,6 +28,11 @@ def test_full_review_through_the_cli(ws, tmp_path, capsys):
     assert "`app.py:2-4`" in markdown and "Not found. Checked: app.py" in markdown
     steps = [json.loads(line) for line in (out / "trajectory.jsonl").read_text().splitlines()]
     assert steps[-1]["to"] == "done"
+    # The report tells a reader what to search for, and that search finds one step: the read of the cited file
+    search = '"call_id": "tool-2"'
+    assert "Evidence: step `tool-2`" in markdown and f"`{search}`" in markdown
+    [found] = [line for line in (out / "trajectory.jsonl").read_text().splitlines() if search in line]
+    assert json.loads(found)["action"] == "read_file" and json.loads(found)["outputs"]["path"] == "app.py"
     first_call, second_call = [step for step in steps if step["action"] == "call_llm"][:2]
     assert "system_prompt" in first_call["inputs"] and "system_prompt" not in second_call["inputs"]
     assert json.loads(provider.calls[2][-1]["content"])["content"].startswith("<file_content>")

@@ -100,10 +100,29 @@ def one_line(text: str) -> str:
     return " ".join(str(text).split())
 
 
+def how_to_check(report: dict[str, Any]) -> list[str]:
+    """Steps for a reader, with an id from this report as the example. A read_id is the call_id of the
+    trajectory step that read the cited lines."""
+    entries = [entry for value in report["attack_surface"].values() if isinstance(value, list) for entry in value]
+    claims = report["observations"] + entries
+    if not claims:
+        return []
+    example = claims[0]["read_id"]
+    return ["## How to check a claim", "",
+            f"Every claim gives a file, line numbers and a step id, such as `{example}`.", "",
+            "1. **See the code:** open the file at those lines.",
+            "2. **See what the agent read:** open `trajectory.jsonl`, next to this report, and search (Ctrl+F) for "
+            f"`\"call_id\": \"{example}\"`. Put the id of your claim in place of `{example}`. "
+            "There is one match: the step where the agent read the file.",
+            "3. **Or print that step as readable text:** open a terminal in this folder and run:", "",
+            "```bash", f"jq -r 'select(.call_id == \"{example}\").outputs.content' trajectory.jsonl", "```", ""]
+
+
 def render_markdown(report: dict[str, Any]) -> str:
     lines = ["# Security Review Report", "",
            f'- Run: `{report["run_id"]}`',
            f'- Stop reason: `{report["stop_reason"]}`', "",
+           *how_to_check(report),
            "## Attack Surface", ""]
     for section in SECTIONS:
         value = report["attack_surface"][section]
@@ -115,7 +134,7 @@ def render_markdown(report: dict[str, Any]) -> str:
         else:
             lines += [f'- {one_line(entry["summary"])} — '
                       f'`{one_line(entry["path"])}:{entry["start_line"]}-{entry["end_line"]}` '
-                      f'(read {entry["read_id"]})' for entry in value]
+                      f'(step `{entry["read_id"]}`)' for entry in value]
         lines.append("")
 
     lines += ["## Observations", ""]
@@ -125,7 +144,7 @@ def render_markdown(report: dict[str, Any]) -> str:
         lines += [f'### {number}. {one_line(observation["title"])} [{observation["confidence"]}]',
                   f'`{one_line(observation["path"])}:{observation["start_line"]}-{observation["end_line"]}`', "",
                   observation["description"], "",
-                  f'Evidence: read {observation["read_id"]}', ""]
+                  f'Evidence: step `{observation["read_id"]}` in `trajectory.jsonl`', ""]
 
     if report["errors"]:
         lines += ["## Errors", ""]
