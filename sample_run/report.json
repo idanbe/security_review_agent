@@ -95,5 +95,6 @@
       "read_id": "tool-18"
     }
   ],
-  "errors": []
+  "errors": [],
+  "trajectory_path": "sample_run/trajectory.jsonl"
 }

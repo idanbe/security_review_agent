@@ -10,6 +10,8 @@ Run: uv run report.py
 """
 
 import json
+import shlex
+from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import Field
@@ -18,6 +20,9 @@ from config import CONFIDENCE_LEVELS, MAX_OBSERVATIONS
 from output import OutputWriter
 from state import SECTIONS, STOP_REASONS, AgentState
 from strict_model import LineNumber, StrictModel, validation_errors
+
+
+TRAJECTORY_NAME = "trajectory.jsonl"
 
 
 # --- the shape of report.json ----------------------------------------------------------
@@ -68,6 +73,7 @@ class Report(StrictModel):
     attack_surface: AttackSurface
     observations: list[Observation] = Field(max_length=MAX_OBSERVATIONS)
     errors: list[ReportError]
+    trajectory_path: str = TRAJECTORY_NAME  # the full path, for the command in report.md; older reports have none
 
 
 # --- build, validate, render, write ------------------------------------------------------
@@ -81,13 +87,14 @@ _SECTION_TITLES = {
 }
 
 
-def build_report(state: AgentState) -> dict[str, Any]:
+def build_report(state: AgentState, trajectory_path: Path) -> dict[str, Any]:
     return {
         "run_id": state.run_id,
         "stop_reason": state.stop_reason,
         "attack_surface": {section: state.attack_surface[section] for section in SECTIONS},
         "observations": list(state.observations),
         "errors": list(state.errors),
+        "trajectory_path": str(trajectory_path.resolve()),
     }
 
 
@@ -108,14 +115,15 @@ def how_to_check(report: dict[str, Any]) -> list[str]:
     if not claims:
         return []
     example = claims[0]["read_id"]
+    trajectory_path = shlex.quote(report.get("trajectory_path", TRAJECTORY_NAME))
     return ["## How to check a claim", "",
             f"Every claim gives a file, line numbers and a step id, such as `{example}`.", "",
             "1. **See the code:** open the file at those lines.",
             "2. **See what the agent read:** open `trajectory.jsonl`, next to this report, and search (Ctrl+F) for "
             f"`\"call_id\": \"{example}\"`. Put the id of your claim in place of `{example}`. "
             "There is one match: the step where the agent read the file.",
-            "3. **Or print that step as readable text:** open a terminal in this folder and run:", "",
-            "```bash", f"jq -r 'select(.call_id == \"{example}\").outputs.content' trajectory.jsonl", "```", ""]
+            "3. **Or print that step as readable text:** run this in a terminal:", "",
+            "```bash", f"jq -r 'select(.call_id == \"{example}\").outputs.content' {trajectory_path}", "```", ""]
 
 
 def render_markdown(report: dict[str, Any]) -> str:
@@ -157,7 +165,7 @@ def write_report(state: AgentState, writer: OutputWriter) -> str:
     """Returns REPORT_WRITTEN or REPORT_WRITE_FAILED. Never raises on write problems."""
     if state.status != "reporting":
         raise RuntimeError(f"write_report called in status {state.status!r}; only `reporting` may write")
-    report = build_report(state)
+    report = build_report(state, writer.trajectory_path)
     schema_errors = validate_report(report)
     if schema_errors:
         report["report_failure"] = {"reason": "schema_invalid", "schema_errors": schema_errors}
@@ -182,6 +190,6 @@ if __name__ == "__main__":
     demo_state.observations.append({"title": "Debug mode on", "description": "app.run(debug=True)",
                            "path": "app.py", "start_line": 40, "end_line": 41,
                            "confidence": "medium", "read_id": "tool-3"})
-    demo_report = build_report(demo_state)
+    demo_report = build_report(demo_state, Path(TRAJECTORY_NAME))
     print("schema errors:", validate_report(demo_report))
     print(render_markdown(demo_report))

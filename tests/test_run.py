@@ -19,7 +19,7 @@ def run_cli(workspace, out, script):
 
 
 def test_full_review_through_the_cli(ws, tmp_path, capsys):
-    out = tmp_path / "o"
+    out = tmp_path / "my out"  # a space, so the command in the report must quote the path
     code, provider = run_cli(ws, out, FULL_REVIEW)
     assert code == 0 and "trace_check: 15/15 rules held" in capsys.readouterr().out
     report = json.loads((out / "report.json").read_text())
@@ -33,6 +33,8 @@ def test_full_review_through_the_cli(ws, tmp_path, capsys):
     assert "Evidence: step `tool-2`" in markdown and f"`{search}`" in markdown
     [found] = [line for line in (out / "trajectory.jsonl").read_text().splitlines() if search in line]
     assert json.loads(found)["action"] == "read_file" and json.loads(found)["outputs"]["path"] == "app.py"
+    # The command holds the full path, so it works from any folder
+    assert f"""jq -r 'select(.call_id == "tool-2").outputs.content' '{out / "trajectory.jsonl"}'""" in markdown
     first_call, second_call = [step for step in steps if step["action"] == "call_llm"][:2]
     assert "system_prompt" in first_call["inputs"] and "system_prompt" not in second_call["inputs"]
     assert json.loads(provider.calls[2][-1]["content"])["content"].startswith("<file_content>")

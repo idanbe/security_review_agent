@@ -9,10 +9,10 @@ Every claim gives a file, line numbers and a step id, such as `tool-17`.
 
 1. **See the code:** open the file at those lines.
 2. **See what the agent read:** open `trajectory.jsonl`, next to this report, and search (Ctrl+F) for `"call_id": "tool-17"`. Put the id of your claim in place of `tool-17`. There is one match: the step where the agent read the file.
-3. **Or print that step as readable text:** open a terminal in this folder and run:
+3. **Or print that step as readable text:** run this in a terminal:
 
 ```bash
-jq -r 'select(.call_id == "tool-17").outputs.content' trajectory.jsonl
+jq -r 'select(.call_id == "tool-17").outputs.content' sample_run/trajectory.jsonl
 ```
 
 ## Attack Surface
